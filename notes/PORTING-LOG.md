@@ -697,8 +697,9 @@ there, then to try grey levels (as a setting in the code).
 - Licence: GPL-3.0, because ESL-213 is GPL-3.0 and our firmware is built from
   it.
 - A README explains what the project is, how to build it, and how to install it.
-- The first commit is made on this PC. It goes to GitHub once you tell me
-  the repository name.
+- Pushed to https://github.com/anhtu0310/epaper_openhaystack. The phone page
+  address will be https://anhtu0310.github.io/epaper_openhaystack/ after you
+  switch on GitHub Pages.
 
 ---
 
@@ -723,6 +724,7 @@ there, then to try grey levels (as a setting in the code).
 | 2026-12-05 | Local page try failed on every phone: browsers only allow Web Bluetooth on https pages (or localhost), and the page came over plain http from the PC. The page now says this clearly. Prepared `publish/`, a separate git folder holding only the page and a README, for GitHub Pages. Local server stopped. |
 | 2026-12-05 | You: the phone page works when opened locally, connected to the tag. You asked about grayscale: possible (4 levels) with our own waveform, but experimental; see the answer below. GitHub push waits for your repository name. |
 | 2026-12-05 | Project prepared for GitHub: private/licensed files excluded, tag address and key bytes replaced by placeholders in the notes, page moved to `docs/index.html`, GPL-3.0 licence, README, first commit made locally. Waiting for the repository name. |
+| 2026-12-05 | Pushed to https://github.com/anhtu0310/epaper_openhaystack (public, branch `main`). Phone page will be at https://anhtu0310.github.io/epaper_openhaystack/ once Pages is switched on (Settings → Pages → main, /docs). |
 
 ---
 
