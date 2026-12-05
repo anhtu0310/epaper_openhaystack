@@ -676,6 +676,32 @@ rotating keys.
 
 ---
 
+## Session 1, part 15 - 2026-12-05: getting the project ready for GitHub
+
+You asked to put the whole project on your GitHub and host the phone page
+there, then to try grey levels (as a setting in the code).
+
+- **Kept off GitHub** (listed in `.gitignore`): `keys/` (your Find My private
+  key), `backups/` (copies of your tag's memory), `sdk/` (Renesas does not
+  allow sharing it), the Renesas datasheet, and build outputs.
+- **Hidden in the notes:** the tag's Find My address and packet bytes are
+  replaced by placeholders such as `<key-0 address>` and `Tag-XXXXXX`, so
+  readers of a public repository cannot recognise your keychain's signal.
+  The real values are still in `keys/`.
+- **Phone page moved** from `web/index.html` to `docs/index.html`, because
+  GitHub Pages can publish a `docs` folder directly. The earlier `publish/`
+  folder is no longer needed and was removed.
+- The two projects we build on (ESL-213 and HMCLOCK-EN) are linked as
+  "submodules", pointers to their own GitHub pages at the exact version used,
+  not copied.
+- Licence: GPL-3.0, because ESL-213 is GPL-3.0 and our firmware is built from
+  it.
+- A README explains what the project is, how to build it, and how to install it.
+- The first commit is made on this PC. It goes to GitHub once you tell me
+  the repository name.
+
+---
+
 ## Timeline
 
 | Date | What happened |
@@ -696,6 +722,7 @@ rotating keys.
 | 2026-12-05 | You: the real button works. Phone page served from this PC for a local try (`http://192.168.1.17:8000`, only the `web/` folder); GitHub Pages hosting comes after. Current meter: you will set it up later. |
 | 2026-12-05 | Local page try failed on every phone: browsers only allow Web Bluetooth on https pages (or localhost), and the page came over plain http from the PC. The page now says this clearly. Prepared `publish/`, a separate git folder holding only the page and a README, for GitHub Pages. Local server stopped. |
 | 2026-12-05 | You: the phone page works when opened locally, connected to the tag. You asked about grayscale: possible (4 levels) with our own waveform, but experimental; see the answer below. GitHub push waits for your repository name. |
+| 2026-12-05 | Project prepared for GitHub: private/licensed files excluded, tag address and key bytes replaced by placeholders in the notes, page moved to `docs/index.html`, GPL-3.0 licence, README, first commit made locally. Waiting for the repository name. |
 
 ---
 
@@ -767,3 +794,7 @@ rotating keys.
   features such as Bluetooth: one served over https, or from localhost.
 - **GitHub Pages**: GitHub's free website hosting. A repository's files are
   served at https://<username>.github.io/<repository>/.
+- **Git repository / commit / push**: git keeps a project's history. A commit
+  is one saved snapshot; pushing copies the snapshots to GitHub.
+- **Submodule**: a pointer inside one git project to another project at an
+  exact version, instead of a copy of its files.
