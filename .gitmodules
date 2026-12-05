@@ -1,0 +1,6 @@
+[submodule "vendor/DA14585-ESL-213"]
+	path = vendor/DA14585-ESL-213
+	url = https://github.com/seriaTvT/DA14585-ESL-213.git
+[submodule "vendor/HMCLOCK-EN"]
+	path = vendor/HMCLOCK-EN
+	url = https://github.com/terenceang/HMCLOCK-EN.git

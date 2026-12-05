@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>E-paper keychain</title>
+<style>
+  :root { --ink: #1b1b1b; --paper: #fbfaf7; --line: #d9d6cf; --accent: #2f6f5e; --warn: #a3412f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         color: var(--ink); background: #f1efea; }
+  header { display: flex; gap: .6rem; align-items: center; padding: .7rem 1rem;
+           background: var(--paper); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+  header h1 { font-size: 1.05rem; margin: 0; flex: 1; }
+  main { max-width: 760px; margin: 0 auto; padding: 1rem; display: grid; gap: 1rem; }
+  section { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: .9rem; }
+  h2 { font-size: .95rem; margin: 0 0 .6rem; }
+  button, select, input[type=text], input[type=number] {
+    font: inherit; padding: .45rem .7rem; border-radius: 7px; border: 1px solid var(--line); background: #fff; color: var(--ink); }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.on { outline: 2px solid var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+  #status { font-size: .85rem; color: #555; }
+  #status.err { color: var(--warn); }
+  .stage { background: #e7e4dd; border-radius: 8px; padding: .6rem; display: flex; justify-content: center; touch-action: none; }
+  #view { image-rendering: pixelated; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); width: 100%; max-width: 636px; touch-action: none; }
+  .tools { margin-top: .6rem; }
+  .pages { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; }
+  .slot { border: 1px solid var(--line); border-radius: 7px; padding: .3rem; text-align: center; font-size: .8rem; background: #fff; cursor: pointer; }
+  .slot canvas { width: 100%; image-rendering: pixelated; background: #f4f4f4; display: block; }
+  .slot.used { border-color: #9bb9ae; }
+  .slot.cur { outline: 2px solid var(--accent); }
+  .slot.sel { background: #e6f0ec; }
+  .muted { color: #666; font-size: .85rem; }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: .4rem; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .1s; }
+  label { font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>E-paper keychain</h1>
+  <button id="connect" class="primary">Connect</button>
+</header>
+<main>
+  <section>
+    <div id="status">Not connected. On the tag: hold the button until it shows DRAWING MODE, then press Connect.</div>
+    <div class="bar"><div id="progress"></div></div>
+  </section>
+
+  <section>
+    <h2>Draw</h2>
+    <div class="stage"><canvas id="view"></canvas></div>
+    <div class="row tools">
+      <button data-tool="pen" class="on">✏️ Pen</button>
+      <button data-tool="eraser">🧽 Eraser</button>
+      <button data-tool="text">🔤 Text</button>
+      <label>Size <input id="size" type="number" min="1" max="40" value="3" style="width:4.2em"></label>
+      <button id="undo">↶ Undo</button>
+      <button id="clear">Clear</button>
+      <button id="invert">Invert</button>
+      <label><input id="file" type="file" accept="image/*" hidden><button id="pick">🖼 Picture…</button></label>
+    </div>
+    <div class="row tools" id="textopts" hidden>
+      <input id="text" type="text" placeholder="Gõ chữ ở đây… (tap the picture to place it)" style="flex:1;min-width:12em">
+      <select id="font">
+        <option value="system-ui, sans-serif">Sans</option>
+        <option value="Georgia, 'Times New Roman', serif">Serif</option>
+        <option value="ui-monospace, Menlo, monospace">Mono</option>
+      </select>
+      <label>Px <input id="fsize" type="number" min="8" max="100" value="24" style="width:4.2em"></label>
+      <label><input id="bold" type="checkbox" checked> Bold</label>
+    </div>
+    <p class="muted">Text uses your phone's fonts, so Vietnamese accents (ă â đ ê ô ơ ư ở ữ ỹ ệ …) come out exactly as typed.
+      Pictures are converted to black and white with dithering.</p>
+  </section>
+
+  <section>
+    <h2>Pages on the tag</h2>
+    <div class="pages" id="pages"></div>
+    <div class="row tools">
+      <button id="save" class="primary" disabled>Save drawing to selected slot</button>
+      <button id="show" disabled>Show on tag</button>
+      <button id="load">Edit thumbnail</button>
+      <button id="del" disabled>Delete</button>
+    </div>
+    <p class="muted">The tag cannot send pictures back, so thumbnails are the copies this browser saved.
+      A short press on the tag's button cycles through the pages.</p>
+  </section>
+</main>
+
+<script>
+'use strict';
+/* Protocol - see firmware/hema_epd_clock/src/keychain.h and tools/keychain_ble.py */
+const CMD_SERVICE = '677fb260-1fc0-42c5-ab6e-e64e0c591714';
+const CMD_CHAR    = 'c0339b97-4239-4aea-a775-988f9c4d2548';
+const STATUS_CHAR = 'f2edaa0b-ce5d-4897-ab67-d6f7a3cc453a';
+const IMG_SERVICE = '86c08205-f21a-4257-aabd-4602d25c2448';
+const IMG_CHAR    = '855c0ea3-ae40-4bab-8a7a-52d86e9a5a2b';
+const RESULTS = { 0: 'ok', 1: 'bad slot', 2: 'wrong size', 3: 'flash error', 4: 'empty slot',
+                  5: 'no picture uploaded', 6: 'busy', 0xFE: 'working…', 0xFF: '' };
+
+/* Panel: native W x H (portrait), shown landscape (rotation 270 as on the tag). */
+let W = 104, H = 212;                 // updated from the tag's status
+const SLOTS = 16;
+
+const $ = (id) => document.getElementById(id);
+const view = $('view'), vctx = view.getContext('2d');
+let work = document.createElement('canvas');      // landscape H x W, black/white
+let wctx = work.getContext('2d', { willReadFrequently: true });
+let tool = 'pen', undo = [], selected = null, tagName = '';
+let dev = null, cmdChar = null, statusChar = null, imgChar = null, st = null;
+
+function setStatus(msg, err = false) { const s = $('status'); s.textContent = msg; s.classList.toggle('err', err); }
+function progress(f) { $('progress').style.width = `${Math.round(f * 100)}%`; }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---------- drawing surface ---------- */
+function resize(w, h) {
+  const old = work.width ? wctx.getImageData(0, 0, work.width, work.height) : null;
+  W = w; H = h;
+  work.width = H; work.height = W;                  // landscape
+  wctx = work.getContext('2d', { willReadFrequently: true });
+  wctx.fillStyle = '#fff'; wctx.fillRect(0, 0, H, W);
+  if (old) wctx.putImageData(old, 0, 0);
+  view.width = H; view.height = W;
+  redraw(); renderPages();
+}
+function redraw() { vctx.imageSmoothingEnabled = false; vctx.drawImage(work, 0, 0); }
+function snapshot() { undo.push(wctx.getImageData(0, 0, work.width, work.height)); if (undo.length > 30) undo.shift(); }
+function threshold() {           // keep the surface strictly black/white
+  const d = wctx.getImageData(0, 0, work.width, work.height), p = d.data;
+  for (let i = 0; i < p.length; i += 4) { const v = (p[i] * 299 + p[i+1] * 587 + p[i+2] * 114) / 1000 < 128 ? 0 : 255;
+    p[i] = p[i+1] = p[i+2] = v; p[i+3] = 255; }
+  wctx.putImageData(d, 0, 0);
+}
+function toPixel(ev) {
+  const r = view.getBoundingClientRect();
+  return [Math.floor((ev.clientX - r.left) * view.width / r.width), Math.floor((ev.clientY - r.top) * view.height / r.height)];
+}
+let drawing = false, last = null;
+function stroke(a, b) {
+  const s = Math.max(1, +$('size').value | 0);
+  wctx.strokeStyle = wctx.fillStyle = tool === 'eraser' ? '#fff' : '#000';
+  wctx.lineWidth = s; wctx.lineCap = 'round'; wctx.lineJoin = 'round';
+  wctx.beginPath(); wctx.moveTo(a[0] + .5, a[1] + .5); wctx.lineTo(b[0] + .5, b[1] + .5); wctx.stroke();
+}
+view.addEventListener('pointerdown', (ev) => {
+  ev.preventDefault();
+  const p = toPixel(ev);
+  if (tool === 'text') { placeText(p); return; }
+  snapshot(); drawing = true; last = p; view.setPointerCapture(ev.pointerId);
+  stroke(p, p); threshold(); redraw();
+});
+view.addEventListener('pointermove', (ev) => {
+  if (!drawing) return;
+  const p = toPixel(ev); stroke(last, p); last = p; threshold(); redraw();
+});
+['pointerup', 'pointercancel'].forEach((e) => view.addEventListener(e, () => { drawing = false; }));
+
+function placeText(p) {
+  const text = $('text').value; if (!text) { setStatus('Type some text first, then tap where it should go.'); return; }
+  snapshot();
+  const px = Math.max(6, +$('fsize').value | 0);
+  wctx.fillStyle = '#000'; wctx.textBaseline = 'top';
+  wctx.font = `${$('bold').checked ? 'bold ' : ''}${px}px ${$('font').value}`;
+  text.split('\n').forEach((line, i) => wctx.fillText(line, p[0], p[1] + i * px * 1.15));
+  threshold(); redraw();
+}
+
+document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => {
+  tool = b.dataset.tool;
+  document.querySelectorAll('[data-tool]').forEach((x) => x.classList.toggle('on', x === b));
+  $('textopts').hidden = tool !== 'text';
+}));
+$('undo').onclick = () => { const u = undo.pop(); if (u) { wctx.putImageData(u, 0, 0); redraw(); } };
+$('clear').onclick = () => { snapshot(); wctx.fillStyle = '#fff'; wctx.fillRect(0, 0, work.width, work.height); redraw(); };
+$('invert').onclick = () => { snapshot(); const d = wctx.getImageData(0, 0, work.width, work.height);
+  for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i+1] = d.data[i+2] = 255 - d.data[i]; } wctx.putImageData(d, 0, 0); redraw(); };
+$('pick').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const f = $('file').files[0]; if (!f) return;
+  const img = await createImageBitmap(f);
+  snapshot();
+  const cw = work.width, ch = work.height, k = Math.max(cw / img.width, ch / img.height);   // cover
+  const tmp = document.createElement('canvas'); tmp.width = cw; tmp.height = ch;
+  const t = tmp.getContext('2d'); t.fillStyle = '#fff'; t.fillRect(0, 0, cw, ch);
+  t.drawImage(img, (cw - img.width * k) / 2, (ch - img.height * k) / 2, img.width * k, img.height * k);
+  const d = t.getImageData(0, 0, cw, ch); dither(d); wctx.putImageData(d, 0, 0); redraw();
+  $('file').value = '';
+};
+function dither(d) {             // Floyd-Steinberg to black/white
+  const w = d.width, h = d.height, p = d.data, g = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) g[i] = p[4*i] * .299 + p[4*i+1] * .587 + p[4*i+2] * .114;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, o = g[i], n = o < 128 ? 0 : 255, e = o - n; g[i] = n;
+    if (x + 1 < w) g[i+1] += e * 7/16;
+    if (y + 1 < h) { if (x > 0) g[i+w-1] += e * 3/16; g[i+w] += e * 5/16; if (x + 1 < w) g[i+w+1] += e/16; }
+  }
+  for (let i = 0; i < w * h; i++) { p[4*i] = p[4*i+1] = p[4*i+2] = g[i]; p[4*i+3] = 255; }
+}
+
+/* Landscape surface -> native framebuffer: px = y, py = H-1-x (ROTATE 270),
+ * row-major, MSB first, 1 = white. Same as tools/keychain_ble.py pack(). */
+function packFrame() {
+  const wb = (W + 7) >> 3, fb = new Uint8Array(wb * H).fill(0xff);
+  const p = wctx.getImageData(0, 0, work.width, work.height).data;
+  for (let x = 0; x < H; x++) for (let y = 0; y < W; y++) {
+    if (p[4 * (y * H + x)] < 128) { const px = y, py = H - 1 - x; fb[py * wb + (px >> 3)] &= ~(0x80 >> (px & 7)); }
+  }
+  return fb;
+}
+
+/* ---------- local thumbnails ---------- */
+const key = (slot) => `kc:${tagName || 'tag'}:${W}x${H}:${slot}`;
+function saveThumb(slot) { try { localStorage.setItem(key(slot), work.toDataURL('image/png')); } catch (e) {} }
+function thumb(slot) { return localStorage.getItem(key(slot)); }
+
+function renderPages() {
+  const box = $('pages'); box.innerHTML = '';
+  const mask = st ? st.mask : 0;
+  for (let s = 0; s < SLOTS; s++) {
+    const el = document.createElement('div');
+    el.className = 'slot' + (mask >> s & 1 ? ' used' : '') + (st && st.current === s ? ' cur' : '') + (selected === s ? ' sel' : '');
+    const c = document.createElement('canvas'); c.width = H; c.height = W;
+    const t = thumb(s);
+    if (t && (mask >> s & 1)) { const im = new Image(); im.onload = () => c.getContext('2d').drawImage(im, 0, 0); im.src = t; }
+    el.append(c, document.createTextNode(`${s + 1}${mask >> s & 1 ? '' : ' · empty'}`));
+    el.onclick = () => { selected = s; renderPages(); buttons(); };
+    box.append(el);
+  }
+}
+function buttons() {
+  const on = !!cmdChar, used = st && selected !== null && (st.mask >> selected & 1);
+  $('save').disabled = !(on && selected !== null);
+  $('show').disabled = !(on && used);
+  $('del').disabled = !(on && used);
+}
+$('load').onclick = () => {
+  if (selected === null) return setStatus('Select a slot first.');
+  const t = thumb(selected); if (!t) return setStatus('No saved thumbnail for that slot in this browser.');
+  const im = new Image(); im.onload = () => { snapshot(); wctx.drawImage(im, 0, 0); threshold(); redraw(); }; im.src = t;
+};
+
+/* ---------- Bluetooth ---------- */
+function decode(v) {
+  const s = { w: v.getUint16(10, true), h: v.getUint16(12, true), refreshing: v.byteLength > 17 && v.getUint8(17) !== 0 };
+  if (v.byteLength >= 26) {
+    s.current = v.getUint8(21) === 0xff ? null : v.getUint8(21);
+    s.mask = v.getUint16(22, true); s.result = v.getUint8(24);
+    s.drawing = !!(v.getUint8(25) & 1); s.findmy = !!(v.getUint8(25) & 2);
+  } else { s.mask = 0; s.result = 0xff; }
+  return s;
+}
+async function readStatus() { st = decode(await statusChar.readValue()); return st; }
+async function waitIdle(timeoutMs = 30000) {
+  const t0 = Date.now();
+  for (;;) {
+    await readStatus();
+    if (!st.refreshing && st.result !== 0xFE) return st;
+    if (Date.now() - t0 > timeoutMs) throw new Error('The tag did not finish in time.');
+    await sleep(250);
+  }
+}
+async function command(text) {
+  await cmdChar.writeValueWithResponse(new TextEncoder().encode(text));
+  await sleep(300);
+  const s = await waitIdle();
+  if (s.result !== 0) throw new Error(`Tag says: ${RESULTS[s.result] || s.result}`);
+  return s;
+}
+async function uploadFrame() {
+  const fb = packFrame();
+  for (let off = 0; off < fb.length; off += 20) {
+    const part = fb.slice(off, off + 20);
+    if (imgChar.writeValueWithoutResponse) await imgChar.writeValueWithoutResponse(part);
+    else await imgChar.writeValue(part);
+    progress(off / fb.length);
+  }
+  progress(1);
+  await sleep(500);
+  await waitIdle(30000);            // the tag draws it (~4 s)
+}
+
+$('connect').onclick = async () => {
+  if (!window.isSecureContext) {
+    setStatus(`Bluetooth is blocked because this page was opened over plain http (${location.origin}). ` +
+              'Open it from an https:// address (e.g. GitHub Pages) or from http://localhost on the same computer.', true); return;
+  }
+  if (!navigator.bluetooth) {
+    setStatus('This browser has no Web Bluetooth. Use Chrome on Android or a desktop, or on iPhone the Bluefy browser app.', true); return;
+  }
+  try {
+    setStatus('Choose your tag (Tag-XXXXXX)…');
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [CMD_SERVICE] }], optionalServices: [IMG_SERVICE] });
+    tagName = dev.name || '';
+    dev.addEventListener('gattserverdisconnected', () => {
+      cmdChar = statusChar = imgChar = null; buttons(); $('connect').textContent = 'Connect';
+      setStatus('Disconnected. The tag is back to Find My mode; hold its button to draw again.');
+    });
+    const gatt = await dev.gatt.connect();
+    const svc = await gatt.getPrimaryService(CMD_SERVICE);
+    cmdChar = await svc.getCharacteristic(CMD_CHAR);
+    statusChar = await svc.getCharacteristic(STATUS_CHAR);
+    imgChar = await (await gatt.getPrimaryService(IMG_SERVICE)).getCharacteristic(IMG_CHAR);
+    await readStatus();
+    if (st.w && st.h && (st.w !== W || st.h !== H)) resize(st.w, st.h);
+    $('connect').textContent = 'Connected';
+    setStatus(`Connected to ${tagName} · ${W}×${H} · ${countBits(st.mask)} page(s) stored${st.findmy ? ' · Find My key OK' : ''}`);
+    renderPages(); buttons();
+  } catch (e) { setStatus(`Could not connect: ${e.message}`, true); }
+};
+const countBits = (m) => { let n = 0; for (; m; m &= m - 1) n++; return n; };
+
+async function busy(label, fn) {
+  document.querySelectorAll('section button').forEach((b) => b.disabled = true);
+  try { setStatus(label); await fn(); } catch (e) { setStatus(e.message, true); }
+  finally { document.querySelectorAll('section button').forEach((b) => b.disabled = false); progress(0); buttons(); renderPages(); }
+}
+$('save').onclick = () => busy(`Sending the picture to slot ${selected + 1}…`, async () => {
+  const slot = selected;
+  await uploadFrame();
+  setStatus(`Saving to slot ${slot + 1}…`);
+  await command(`PAGE_SAVE(${slot})`);
+  saveThumb(slot);
+  setStatus(`Saved to slot ${slot + 1}. It is on the screen now.`);
+});
+$('show').onclick = () => busy('Showing it on the tag…', async () => { await command(`PAGE_SHOW(${selected})`); setStatus(`Slot ${selected + 1} is on the screen.`); });
+$('del').onclick = () => busy('Deleting…', async () => {
+  if (!confirm(`Delete page ${selected + 1} from the tag?`)) return;
+  await command(`PAGE_DEL(${selected})`); localStorage.removeItem(key(selected)); setStatus(`Slot ${selected + 1} deleted.`);
+});
+
+resize(W, H);
+buttons();
+</script>
+</body>
+</html>

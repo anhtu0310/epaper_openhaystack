@@ -1,0 +1,769 @@
+# Porting log: OpenHaystack on the e-paper keychain tag
+
+Plain-English record of what was done, why, and what it means.
+Technical detail (file lines, addresses, code) is in
+[TECHNICAL-NOTES.md](TECHNICAL-NOTES.md).
+
+## Goal
+
+Make the small 2.13" e-paper tag, which runs a Dialog/Renesas **DA14585**
+Bluetooth chip, show up on Apple's **Find My** network the way an AirTag does.
+The way to do this is **OpenHaystack**. Ideally the tag also keeps working as an
+e-paper clock or display.
+
+Starting point: the open-source tag firmware at
+https://github.com/seriaTvT/DA14585-ESL-213 (copied into `vendor/` here).
+
+---
+
+## Session 1 - 2026-12-05: feasibility check (no code changed, nothing flashed)
+
+### What was done
+
+1. Downloaded the e-paper firmware and read its main code, its settings files,
+   and its README.
+2. Looked up the exact radio packet that OpenHaystack sends.
+3. Checked this computer for the tools the build needs.
+
+### What we found
+
+**Short answer: yes, it can be done, and this firmware is a good base.** The
+chip can send the exact packet Find My needs. There is lots of free flash for
+keys. The firmware already supports wireless updates, so after the first wired
+flash you will rarely need the programmer again.
+
+Three things have to be fixed along the way:
+
+1. **The tag never sleeps today.** The firmware keeps the chip fully awake. On
+   a coin cell that lasts about a week, which is fine on a shelf with a big
+   battery and bad on a keychain. The chip *can* sleep: it has the 32 kHz
+   crystal that sleep needs. But the startup code re-initialises the screen
+   every time the chip wakes, and in sleep mode the chip wakes every couple of
+   seconds. That code has to be split into a "first boot only" part and an
+   "every wake" part. This is probably the hardest and riskiest step.
+2. **Two kinds of Bluetooth advertising must take turns.** Find My needs all 31
+   bytes of a non-connectable advertisement. The web control panel needs a
+   connectable one. The chip can only do one at a time, so the firmware will
+   switch between them, for example 8 seconds of Find My, then 2 seconds open
+   for the web panel.
+3. **The tag's Bluetooth address must come from the key.** Find My hides the
+   first 6 bytes of the key inside the device's address. The firmware currently
+   uses a fixed "public" address, so it must switch to a "random static" one
+   built from the key. Changing keys over time (rotation) means changing the
+   address while running. That has not been proven on this chip yet.
+
+**Screen updates cost the most power once sleep works.** Redrawing every
+minute could use about 10 times more power than all the Bluetooth activity put
+together. A keychain should probably redraw once an hour, or only when you
+connect to it.
+
+**Privacy note.** A tag that always sends the same key can make nearby iPhones,
+including your own, show "unknown accessory moving with you" warnings. Rotating
+through many keys reduces this. Only use this to track your own things.
+
+### What you need before any code can be tested
+
+- A debug probe: a **J-Link**, or the **DAPLink** you already have (see part 2 below). The J-Link software is
+  not installed on this computer yet.
+- The **Renesas SDK 6.0.22.1401**. It needs a free Renesas account, so you must
+  download it yourself. It is not on this computer.
+- A **flash dump of your own tag**, taken first, twice, and compared. It is your
+  backup, and it holds the tag's identity record.
+- Which tag **type** you have (1-4; see the firmware's README), and a photo of
+  the board.
+- **macless-haystack** on a computer with Docker and an Apple ID. It makes the
+  keys and shows the locations.
+
+### Proposed plan
+
+| Step | What | Done when |
+|---|---|---|
+| 0 | Install tools, dump the flash, and build and flash the **unchanged** firmware | Tag shows the clock and the web panel connects |
+| 1 | Beacon only: one key, Find My packet, key-based address | Phone scanner sees the right bytes, and a location appears in macless-haystack |
+| 2 | Take turns with the web-panel advertising | Both work |
+| 3 | Make sleep work and measure current | Average current in the tens of µA |
+| 4 | Key rotation from a key list stored in flash | Address and key change on schedule |
+| 5 | Nice-to-haves: upload keys over Bluetooth, show battery or key number on screen | - |
+
+### Decisions still open (yours)
+
+- Should the tag stay an e-paper clock, or become a Find My tag that shows a
+  mostly static picture? The second option is simpler and saves battery.
+- One fixed key, or rotating keys? Rotating keys reduce tracking warnings and
+  need step 4.
+
+---
+
+## Session 1, part 2 - 2026-12-05: can a DAPLink replace the J-Link?
+
+### Question
+You have a DAPLink (CMSIS-DAP) probe and asked whether it can be used instead of
+a J-Link.
+
+### Answer: yes, with one extra piece of software we have to write
+
+- The DAPLink speaks the same 2-wire debug protocol (SWD) as a J-Link. With
+  **OpenOCD** (already installed here, version 0.12.0) it can connect to the
+  DA14585, stop it, read and write its RAM, and load a program into RAM and
+  run it.
+- What it **cannot** do by itself is read or write the tag's **flash memory
+  chip**. The DA14585 has no flash inside it. Its program lives on a separate
+  small SPI flash chip, and the J-Link only manages this with a helper program
+  from Dialog. OpenOCD has no such helper for this chip.
+- The fix is to write our own small helper ("stub"). OpenOCD copies it into the
+  tag's RAM and runs it. The helper then reads or writes the flash chip in
+  pieces, passing the data through RAM. This handles both jobs we need:
+  **backing up the flash first**, and **installing the new firmware**.
+- After the first install, the firmware can update itself over Bluetooth
+  (SUOTA), so the probe is rarely needed again.
+- Someone else's firmware for the same tag (HMCLOCK-EN) uses a DAPLink this
+  way. It loads into RAM, then the firmware copies itself into flash. That
+  confirms the RAM-loading part works on these tags.
+
+### What we checked on your desk
+- Your probe is plugged in: "CMSIS-DAP_LU", firmware 1.0. That is the older,
+  slower USB mode, but it is fast enough for a ~40 KB firmware.
+- It connected, but **to a different board**: a GigaDevice Cortex-M3 chip
+  (probably a GD32 board), not the tag. The tag would report a Cortex-M0. We
+  only read identity registers, so nothing on that board was stopped or
+  changed.
+
+### Wiring the tag to the DAPLink
+| DAPLink | Tag test pad |
+|---|---|
+| SWDIO | SWD / SWDIO (chip pin 25) |
+| SWCLK | SWC / SWCLK (chip pin 26) |
+| GND | GND |
+| 3V3 / VTref | VCC, or power the tag from its battery and connect VTref only |
+
+Do not power the tag from both the probe and a battery at the same time.
+
+### Added
+- `tools/openocd/da14585.cfg`: an OpenOCD setup for the tag over the DAPLink,
+  with a "load into RAM and run" command.
+
+---
+
+## Session 1, part 3 - 2026-12-05: the flash helper for the DAPLink (built and tested; not yet run on the tag)
+
+### What was built
+A tool called **sflash** (`tools/sflash/`) that lets the DAPLink back up and
+write the tag's flash chip. It has two parts:
+
+- **The stub**: a tiny program, 1.5 KB, that the tool puts into the tag's RAM.
+  It talks to the flash chip by switching the chip's pins on and off directly.
+  It does not depend on anything the tag's own firmware set up.
+- **sflash.py**: the program you run on the PC. It starts OpenOCD, loads the
+  stub, and passes it commands and data through a shared area of RAM (the
+  "mailbox").
+
+### Where the numbers came from
+Every chip address the stub uses (pins, power control, watchdog, chip ID) was
+looked up in the **official DA14585 datasheet** (Renesas, revision 3.4,
+March 2022), not written from memory. A copy is saved in
+`docs/datasheets/`. The flash wiring (which pins go to the flash chip) comes
+from the ESL-213 firmware's own source code.
+
+### Safety rails built in
+- **It refuses the wrong chip.** Before stopping anything, it checks that the
+  chip is a DA14585. It checks three ways, including the chip's own "585"
+  label.
+- **The backup is read three ways.** The flash is read twice over the wire,
+  and the tag also computes a checksum itself. All three must agree, or the
+  backup is rejected.
+- **It never touches the tag's identity.** The two areas that make the tag
+  bootable and say which screen it has can't be changed without an extra
+  switch. Both the PC tool and the stub check this.
+- **Writing needs a backup of this same tag**, checked by comparing those
+  identity areas.
+- **Data is checked before anything is erased**, so a glitch on the wires
+  can't put bad data into flash. Every written block is checked afterwards.
+- **Only blocks that actually change are erased**, and the start of a firmware
+  image is written last. If power is lost half-way, the tag still boots its
+  other copy of the firmware.
+
+### How it was tested without the tag
+- A **simulator** written for this: a software model of the chip's pins and
+  of the flash chip, accurate down to each clock tick. The real stub code
+  and the real PC tool run against it. Results: 4,241 checks in C and 18
+  Python tests, all passing.
+- **Proof that the tests can catch mistakes**: three bugs were planted on
+  purpose (reading the data at the wrong clock moment, writing past a page
+  boundary, removing the identity protection). The tests caught all three.
+- **On your real probe**: `sflash.py check` started OpenOCD, read the chip ID,
+  and correctly refused the GD32 board. Nothing on that board was halted or
+  written.
+
+### Not yet proven (needs the tag)
+- That the stub starts on the real chip and reads the flash ID (expected
+  `A14013`).
+- Speed: roughly a minute for a full backup is expected, but not measured.
+- If the tag's firmware has the chip in a deep-sleep state when the probe
+  connects, connecting may need a retry or a power-cycle.
+
+### Next steps when you are back
+1. Wire the tag (see `tools/sflash/README.md`) and run `sflash.py check`.
+2. `sflash.py info`: flash size, firmware banks, which board type.
+3. `sflash.py dump backups/tag1-stock.bin`: the backup. Keep it safe.
+4. Power-cycle the tag and check it still works normally.
+
+---
+
+## Session 1, part 4 - 2026-12-05: first contact with the real tag
+
+### What was done
+The tag was wired to the DAPLink. We identified it, read its layout, made the
+backup, and checked the backup against the tag. Nothing was written to the
+tag.
+
+### What happened
+- **The first connection failed** ("cannot read IDR", meaning no answer on the
+  debug wires). At the probe's default speed (1 MHz) it never answered in 10
+  tries. At 400 kHz it answered on the 3rd try, and after that every run
+  worked first time. Likely causes: the firmware sleeping between radio
+  bursts, or wiring that is fine but not perfect. The tool now uses 400 kHz by
+  default and retries automatically.
+- **The chip is confirmed**: DA14585, revision A.
+- **The helper (stub) worked on the real chip at the first attempt.** It read
+  the flash chip's ID, `A14013` (512 KiB), exactly what was predicted.
+- **Tag type: Type 1** (board variant B, 2.13" 122x250 "A53" screen). *(Wrong - corrected in part 8: it is Type 4, 104x212.)* The
+  firmware banks are at 0x2000 and 0x14000.
+- **Backup made**: `backups/tag1-type1-as-received.bin`, 512 KiB. It was read
+  twice, both reads plus the tag's own checksum agreed, and it took 165
+  seconds. A second check ("verify") compared every 4 KB block with the tag:
+  all match. The file is now read-only, with a SHA-256 checksum beside it.
+
+### Surprise: this tag no longer has its factory firmware
+- Bank 1 holds **HMCLOCK-EN version 5**, the open-source clock firmware
+  mentioned in part 2. Its checksum is valid, so this is what the tag runs.
+- Bank 2 holds an older e-paper clock firmware whose checksum does not match
+  its header, so the bootloader most likely ignores it.
+- So the backup is "as received", not "factory original". That is fine: it is
+  still a working, complete copy of this tag.
+
+### Good news for the Find My plan
+The whole upper half of the flash (from 0x40000) is empty, 388 KiB free in
+total. That is plenty of room for the Find My keys.
+
+### Leave the tag in a normal state
+The helper stopped the tag's firmware. **Power-cycle the tag** (battery out
+and back in) and it boots HMCLOCK again.
+
+---
+
+## Session 1, part 5 - 2026-12-05: can we use SDK 6.0.24.1464 instead of 6.0.22.1401?
+
+**Short answer: probably yes, after a few checks once it is unpacked.**
+
+- The ESL-213 firmware was built and tested on 6.0.22. In its build scripts the
+  version appears only in default folder paths, which can be overridden.
+- Renesas lists four changes in 6.0.24 (SDK Porting Guide, "Key Updates in
+  SDK6.0.24"), all security features: image signing in `mkimage`, a secondary
+  bootloader that can boot signed images, SUOTA "anti-rollback" (refusing
+  older firmware), and a Secure Storage API. None of them is about the
+  DA14585 linker script, the startup code, the compiler, advertising or sleep.
+- **One trap to check by hand.** The ESL-213 project generator patches a bug
+  in the SDK's linker script: startup clears 4x too much RAM. If 6.0.24 fixed
+  the same bug in the *startup code* instead, the patch would make startup
+  clear only a quarter of what it should, and nothing would warn us. Before
+  running the generator, read the linker script and the startup code together.
+- Also: regenerate the e2 studio project from 6.0.24's own example rather than
+  reuse the committed one, and check that SUOTA anti-rollback is off (or
+  compatible) before the first over-the-air update.
+- The risk is low: we have a verified backup and a working way to rewrite the
+  flash over the DAPLink, so a bad build can always be undone.
+
+---
+
+## Session 1, part 6 - 2026-12-05: SDK 6.0.24 unpacked and checked
+
+### What was done
+- The SDK zip (`SDK_6.0.24.1464.zip`) was copied from Downloads to `sdk/`,
+  checksummed, checked for unsafe paths, unpacked to
+  `sdk/DA145xx_SDK/6.0.24.1464/` (103 MB), and the zip made read-only as the
+  clean copy. Your Downloads copy was left as it was.
+
+### Results of the checks
+1. **The startup bug is already fixed in 6.0.24.** In 6.0.22, startup cleared
+   4x too much RAM, and ESL-213 patched that. In 6.0.24 Renesas fixed it in the
+   same place, for every entry our build uses. So the ESL-213 patch must
+   **not** be applied. As written, the generator would stop with an error
+   (the safe kind of failure), so it needs a small change: treat the new form
+   as "already fixed".
+2. **Project generator inputs are all there.** All three places it edits
+   exist in 6.0.24's example project, and all 8 SDK files it links exist.
+3. **Over-the-air updates:**
+   - Anti-rollback is a new optional check that only runs if the firmware
+     switches it on. ESL-213 does not, and it must stay off, because
+     ESL-213's version text ("U1-W10") would be rejected as a bad format.
+   - The firmware header format is unchanged (64 bytes, the same as on the
+     tag), so the tag's own bootloader will still accept updates.
+   - Image signing and secure storage are separate and not built in.
+4. **Build tools:** like 6.0.22, the main project expects Renesas' e2 studio
+   with LLVM. 6.0.24 also ships a GCC version of the same example, which could
+   use the compiler already installed here. Waiting for your choice.
+
+---
+
+## Session 1, part 7 - 2026-12-05: firmware builds with plain GCC; product defined
+
+### Build route: plain GCC (your choice)
+- New build in `firmware/` (our working copy of the ESL-213 firmware;
+  `vendor/` stays untouched):
+  - `firmware/gcc/Makefile` builds it with the arm-none-eabi-gcc already
+    installed, using the same settings as Renesas' own GCC example project.
+  - `firmware/gcc/sources.mk` and `includes.mk` hold the file lists, taken
+    from ESL-213's project.
+- **Found and fixed a startup bug in the SDK's GCC files.** In 6.0.24 Renesas
+  fixed the "clear 4x too much RAM" bug only for e2 studio. The GCC linker
+  script still has it (plus a 4x over-copy). Our build makes a corrected copy
+  at build time (`fix_ldscript.py`); the SDK itself is not edited.
+- **Proven on the built file**, not just by reading code: `make
+  check-startup` reads the finished firmware and shows every startup table
+  entry is a word count that matches its memory region.
+- One more GCC-only fix: the startup file is compiled without link-time
+  optimisation, because its fault handlers would not assemble otherwise.
+- Linker warnings about "absolute symbols" were checked: 12 calls into the
+  chip's ROM land exactly on the right ROM addresses. Harmless.
+- Result: `firmware/gcc/build/hema_epd_clock.bin`, 48 KB (ESL-213's LLVM
+  build is about 40 KB). It fits easily in this tag's 72 KB firmware bank.
+- **Not yet run on the tag.**
+
+### What the product should do (your clarification)
+- Mainly a **Find My (OpenHaystack) tracker**.
+- The screen shows a **picture or text and is never refreshed on its own**.
+  E-ink keeps the image with no power.
+- **A button** (you will add it):
+  - **hold** = "drawing mode": the phone connects and draws a picture or
+    writes text;
+  - **short press** = show the next stored page.
+- **Vietnamese text.**
+- ESL-213 is just the base, for its screen driver and Bluetooth plumbing. Its
+  clock, drawing language and Chinese/Japanese fonts are not needed.
+
+### What this changes (all for the better)
+- **No clock, no timed redraws.** The biggest power cost is gone. The screen
+  only changes when you press the button.
+- **No advertising conflict.** Normally the tag only sends Find My packets. It
+  is connectable only in drawing mode, after a long press.
+- **Vietnamese the easy way (proposed):** the phone turns text into a picture
+  using its own fonts, which already have every Vietnamese accent. The tag
+  then only stores and shows pictures. No font tables on the tag, and any
+  font or size works.
+- **Pages:** one full-screen picture is about 4 KB, so the free flash (388 KB)
+  holds dozens of pages next to the Find My keys.
+- **Button pin (proposed): P0_4**, the debug-serial pin. It is usually brought
+  out to a test pad on these boards, and it can wake the chip from sleep.
+  Needs checking on your board.
+
+---
+
+## Session 1, part 8 - 2026-12-05: CORRECTION - the tag is Type 4, not Type 1
+
+### What was wrong
+Part 4 said "Tag type: Type 1 (122x250 screen)". **That was wrong.** You
+identified the board as **Type 4** from the ESL-213 documentation: board
+variant B with the **smaller 104x212 "A41" screen**.
+
+### Why the earlier guess was wrong
+It rested on two clues in the flash, and both are explained by the tag having
+been reflashed before it reached us (it was running HMCLOCK, not factory
+firmware):
+- The firmware banks sit at 0x2000/0x14000, the layout ESL-213 saw on Type 1
+  tags. Whoever installed HMCLOCK may have rewritten that. The location of the
+  banks does not prove the type.
+- The board record (the tag's "identity card" at 0x39000) is blank. ESL-213
+  warns that a full-flash write erases it. On a factory Type 4 it would say
+  "A41 104x212".
+
+### What this means
+- **ESL-213 firmware would draw for the wrong screen size** on this tag,
+  because a blank record means "122x250" to it. This must be fixed before the
+  firmware is useful. Two options: write the correct record back (`a41-b`:
+  panel byte 0x09, built-in pins), or make our firmware assume 104x212.
+- **Screen waveform:** two Type 4 tags can need different settings, depending
+  on the screen's production lot (printed on its ribbon cable). The panel's
+  own built-in waveform ("OTP") works on every lot. It is slower (about 3
+  seconds) but adjusts for temperature. Since our screen only changes when you
+  press the button, the speed does not matter, so OTP is the safe choice.
+
+### Fixed
+- The backup is renamed `backups/tag1-type4-as-received.bin` (same bytes;
+  checksum re-verified).
+- `sflash.py info` no longer claims a type from the bank layout, and now warns
+  loudly when the board record is blank.
+
+---
+
+## Session 1, part 9 - 2026-12-05: your decisions; identity record fixed; new build runs on the tag
+
+### Your decisions
+- **Identity record:** write the correct Type 4 record (`a41-b`) back.
+- **Find My keys:** one fixed key first, rotating keys later.
+- **Button:** on **P0_4** (test pad; check it with a multimeter).
+- **RAM test** after the record fix.
+
+### Identity record written
+- Wrote 16 bytes at 0x39000: `09` then fifteen `FF`. That is "A41 104x212
+  screen, built-in pin map", made with ESL-213's own tool function, so the
+  bytes are exactly what its firmware expects.
+- The sector was completely blank before, so nothing was lost.
+- Checks afterwards:
+  - `sflash.py info` reads it back as "panel A41 104x212, built-in (variant B)".
+  - Comparing the whole flash to the backup shows exactly one 4 KB block
+    differs, the record's. Nothing else was touched.
+- The backup file stays as received (blank record). To return the tag to
+  exactly how it arrived, restore the backup with `--allow-protected`.
+
+### New firmware tested from RAM (nothing written to flash)
+- Loaded our GCC build into the tag's working memory and started it.
+- The loading steps now follow Renesas' own debug script: stop the watchdog
+  (the safety timer that resets a stuck chip), point the chip's start-up
+  address at RAM, then load.
+- **It works:**
+  - The PC's Bluetooth sees it advertising as **`Tag-6861E4`** (address
+    18:BC:5A:68:61:E4) with ESL-213's services.
+  - Peeking at the processor twice shows it idling normally in our
+    firmware's main loop, waiting for the next event. No crash.
+- This proves the whole GCC build route on the real chip, including the
+  startup fix.
+- The test copy disappears at power-off. Power-cycling brings back HMCLOCK
+  from flash.
+- **Still to confirm by eye:** whether the screen drew ESL-213's start-up
+  picture at the right size (104x212).
+
+---
+
+## Session 1, part 10 - 2026-12-05: screen did not change - wrong waveform, fixed
+
+### What happened
+You reported the screen did not change during the RAM test.
+
+### What I found (by reading the firmware's memory while it ran)
+- The firmware itself was fine: it read the identity record, chose the right
+  size (104x212) and the right pins (the same pins HMCLOCK uses), and sent a
+  full picture.
+- But the screen said "done" after only about 0.2 seconds. A real e-ink
+  refresh takes about 3 seconds.
+- ESL-213's own notes explain it: Type 4 screens come from different
+  production batches. Some have a controller that expects a 10-step drive
+  pattern (the "waveform", the sequence of voltages that moves the ink). The
+  default build sends a 7-step one, which on those screens does nothing at
+  all.
+
+### Fix
+- Rebuilt with the screen's **own built-in waveform** ("OTP": stored inside
+  the screen at the factory). It works on every batch and adjusts for
+  temperature.
+- Result: the screen now stays busy for **about 3.65 seconds**, a real
+  refresh. That matches ESL-213's measurement for screen batch
+  `E213A41N194NM1`, so your screen is probably that batch (the code is
+  printed on the screen's ribbon cable).
+- Our build now uses the built-in waveform by default. It is slower than the
+  fast table, but our screen only changes when you press the button, so
+  speed does not matter.
+- **Confirmed by you: the screen now shows the clock.** The GCC build works on
+  your tag from start to finish: start-up, Bluetooth, flash and screen.
+
+---
+
+## Session 1, part 11 - 2026-12-05: Find My beacon works (one fixed key, from RAM)
+
+### Also decided by you
+- **No clock and no calendar** in this project. They will be removed next,
+  which also saves battery (the clock redraws the screen every minute).
+
+### What was built
+- **Key generator** `tools/findmy/genkeys.py`. Makes the Find My key pair on
+  your PC. Writes the same files as the macless-haystack tool, so its web app
+  can import them, plus a small file for the tag holding only the **public**
+  half. It uses proper cryptographic randomness (macless-haystack's own
+  script does not).
+- Your tag's key: `keys/keychain1/`. **Private:** `keychain1.keys` and
+  `keychain1_devices.json` let anyone holding them see where the tag is. Keep
+  them on your PC.
+- **Firmware Find My module** (`findmy.c`):
+  - reads the public key from the empty half of the flash (0x041000);
+  - checks it with a checksum;
+  - builds the Bluetooth address and the 31-byte Find My packet from it.
+- **How the tag behaves now:**
+  - for 60 seconds after power-up: connectable as before (so a phone can
+    still reach it until the button exists);
+  - then: only Find My packets, every 2 seconds;
+  - with no key stored: exactly as before.
+- **Tests on the PC:** the firmware code was checked against the generator for
+  1, 2 and 50 keys. It also refuses blank, damaged or cut-off key stores and
+  flash read errors. All 5 tests pass.
+
+### What happened on the tag
+- To write the key, the write tool demanded a backup matching the tag. The
+  identity record we added earlier no longer matched the old backup, so I made
+  a **fresh full backup**, `backups/tag1-type4-with-record.bin`. It differs
+  from the as-received one only in the identity record. Then I wrote the
+  44-byte public key store to 0x041000 (verified).
+- Loaded the new firmware into RAM (flash firmware untouched):
+  - **First 60 s:** connectable as `Tag-XXXXXX` at address
+    **<key-0 address>**, exactly the address the key calls for.
+  - **After 60 s:** the first normal PC scan saw nothing. Linux hides
+    advertisements that do not say "discoverable", and Find My packets
+    deliberately do not. A scan with a Bluetooth-LE filter showed the tag
+    sending Apple Find My data, and **the bytes match the generator's
+    prediction exactly**.
+  - Also added a small diagnostic record in the firmware (`findmy_diag`) that
+    shows what the Bluetooth stack answered: "connectable advertising
+    cancelled", one beacon started, no refusal.
+
+### What this means
+The tag can now act as an OpenHaystack tracker. It is not tracking in real
+life yet, for two reasons:
+1. The firmware runs from RAM only, so a power-cycle brings back the old
+   clock firmware. It has to be written to flash (next steps).
+2. Seeing its location needs macless-haystack (Docker + an Apple ID). You
+   import `keys/keychain1/keychain1_devices.json` there. Reports appear once
+   iPhones have passed by the tag.
+
+---
+
+## Session 1, part 12 - 2026-12-05: clock removed; firmware now permanent in flash
+
+### Your question: do you need a Mac or an iPhone?
+No. macless-haystack's README lists only **Docker, Python and an Apple ID with
+two-factor login by SMS (text message)**; it says other second-factor methods
+are not supported. The location reports come from other people's iPhones that
+pass by your tag, and macless-haystack downloads them with your Apple ID.
+
+### Clock and calendar removed
+- New setting `EPD_CLOCK` (off). With it off, the 1-second clock never starts,
+  so the screen is drawn **once at power-up** and again only when a phone
+  sends something.
+- The clock face is replaced by a still placeholder: **"KEYCHAIN / no
+  pictures yet"**. It will be replaced by your stored pictures in the next
+  steps.
+- Tested from RAM: after 75 seconds the clock counter was still 0, and the
+  screen refreshed exactly once (about 3.6 s, at power-up).
+
+### Firmware written to flash (permanent)
+- Checked first what ESL-213's image tool copies from the tag's existing
+  firmware slots. It copies **nothing**. ESL-213 found by taking apart the
+  chip's built-in start-up program (the "bootloader") that it reads only six
+  fields, and their tool now builds those fresh.
+- How the tag chooses: it has two firmware slots and starts the valid one
+  with the newer number, *if its checksum is right*, otherwise the other one.
+- Slot 1: HMCLOCK (number 1, checksum OK). **Kept as the safety net.**
+- Slot 2: an old firmware with a broken checksum (never used). **Our firmware
+  now goes here**, number 2, so it is chosen. If it were ever damaged, the
+  tag would fall back to HMCLOCK instead of being stuck.
+- New helper `firmware/gcc/make_bank.py` (`make bank`). It builds the slot
+  image with ESL-213's own header code, picks the number, and refuses if
+  there is no working fallback.
+- Written and verified (12 sectors, 48 KB).
+
+### Tested: starting from flash
+- I made the chip restart through its normal start-up path, without you
+  pulling the battery (details in the technical notes).
+- Before the restart, I put a marker value into the tag's working memory. After
+  the restart it had been replaced by our firmware's own data, so the firmware
+  really was copied from flash, and it is ours, not HMCLOCK.
+- From flash it behaves as in the RAM test: connectable as `Tag-XXXXXX`,
+  then Find My packets with exactly the expected bytes, and no clock.
+- **Still to do: one real power-off/on by you**, to confirm the screen shows
+  "KEYCHAIN" after a cold start.
+
+### Important: battery life is still short
+The chip still never sleeps (ESL-213 shipped with sleep turned off), so a coin
+cell lasts days, not months. Turning sleep on is a later step on the list.
+Until then, use a fresh battery or the probe's power for longer tests.
+*(Update, part 13: sleep is now on.)*
+
+---
+
+## Session 1, part 13 - 2026-12-05: sleep, button, picture pages, phone page
+
+You asked for all three next steps. All three now run on the tag and are
+permanently installed in firmware slot 2 (HMCLOCK is still the fallback in
+slot 1).
+
+### Your question: does Chrome on iPhone do Web Bluetooth?
+No. Every browser on iPhone, Chrome included, has to use Apple's Safari
+engine, and Apple has declined to add Web Bluetooth. On iPhone use the free
+**Bluefy** browser app. On Android, normal Chrome works.
+
+### 1. Sleep is on
+- The chip now goes into "extended sleep" between radio packets, and wakes for
+  each Find My packet (every 2 s), a button press, or a timer.
+- It is kept awake only while something needs it: while the screen is being
+  redrawn (sleeping in the middle of a redraw damages the picture, which the
+  HMCLOCK author also found), and during a Bluetooth firmware update.
+- The screen and the flash chip are now switched off when not in use. Before,
+  the screen controller was left powered all the time.
+- **Tested:** in Find My mode the sleep counter went up once per radio
+  packet (5 times in 10 s, packets every 2 s), so the chip sleeps between
+  every packet. The keep-awake count returned to 0 after every redraw. The
+  Find My packet bytes were still exactly right.
+- **Not measured yet:** the actual current. That needs a meter (a µA meter or
+  a "power profiler"). Until then, the battery life is an estimate: months
+  rather than days.
+
+### 2. The button (P0_4 to GND)
+- **Short press:** next stored picture.
+- **Hold for 1.5 s:** drawing mode. The screen shows "DRAWING MODE / connect
+  your phone to / Tag-XXXXXX", the Find My signal pauses, and a phone can
+  connect for 3 minutes. Hold again (or wait, or disconnect) to go back.
+  If nothing new was sent, the previous picture comes back.
+- **Tested without soldering:** I imitated the button by switching the pin's
+  internal resistor from "pull up" to "pull down" through the debug probe, so
+  the pin reads as pressed without anything being driven. Results:
+  - a long press entered drawing mode; the PC connected and saved a picture;
+    after disconnecting, Find My started again with the right bytes;
+  - short presses cycled through the saved pictures (5 → 7 → 3);
+  - with sleep on, a press woke the sleeping chip and changed the picture.
+    (My fake press looked like two short presses there, because each
+    wake-up resets the pin to "pull up". A real button holds the pin low, so
+    it will not do that.)
+- **Update:** you soldered the button and confirmed it works.
+
+### 3. Picture pages
+- The tag keeps up to **16 pictures** in its flash chip (4 KB each, from
+  address 0x42000). Each one is checked with a checksum, so a picture that was
+  only half saved (for example the battery fell out) is ignored instead of
+  shown broken.
+- At power-up it shows the first saved picture, or "KEYCHAIN / no pictures
+  yet" if there are none.
+- **Saved on the tag now (test pictures):** slot 3 (a test pattern), slot 5
+  (the same pattern) and slot 7 ("Xin chào!" plus Vietnamese letters,
+  made on the PC). You can delete them from the phone page.
+
+### The phone page (`web/index.html`)
+- One file. It connects to the tag, and lets you draw with a pen/eraser, type
+  text, or load a photo (turned into black and white dots). Then you pick a
+  slot and press Save.
+- Text is drawn by your phone's own fonts before it is sent, as a picture. So
+  Vietnamese accents look exactly as typed, and the tag does not need any
+  Vietnamese font of its own.
+- The tag cannot send pictures back, so the page keeps its own small copies
+  (thumbnails) in the browser.
+- **To open it on a phone it must come from an "https" address.** Options:
+  put it on GitHub Pages (free), or for a quick try open it on this PC in
+  Chrome at `http://localhost`. I have not tested it in a real phone browser
+  yet; its code was checked, and it uses exactly the same commands as the PC
+  tool `tools/keychain_ble.py`, which was tested on the tag.
+
+### What this means
+The keychain does everything you described except rotating keys: a Find My
+tracker that sleeps, shows saved pictures, changes them with a button, and
+takes new ones from a phone. What is left: solder the button, try the phone
+page on your phone, measure the current, set up macless-haystack, and later
+rotating keys.
+
+---
+
+## Session 1, part 14 - 2026-12-05: the phone page works; can the screen do grey?
+
+- You opened `web/index.html` as a local file in Chrome; it connected to the
+  tag and works. Next: put it on GitHub Pages so phones can use it.
+- **Grey levels:** the screen is officially black-and-white, but its
+  controller has two picture memories. With a hand-made waveform (instead of
+  the one built into the screen) the four combinations of the two memories
+  can be shown as **white, light grey, dark grey and black**. Other people do
+  this on the same kind of controller. Costs and risks:
+  - the waveform has to be tuned by trial on your screen, and greys can look
+    uneven, depend on temperature, and drift slightly over days;
+  - each picture needs twice the space (8 slots instead of 16, unless we use
+    more of the empty flash);
+  - a badly balanced waveform can leave faint "ghosts" if used a lot, so it
+    would be an option per picture, not the default.
+- Until then, photos already look grey-ish through dithering (dot patterns).
+
+---
+
+## Timeline
+
+| Date | What happened |
+|---|---|
+| 2026-12-05 | Cloned DA14585-ESL-213 (commit `6bd35b9`) into `vendor/`. Read its code and checked feasibility: possible, with three fixes needed (sleep, shared advertising, key-based address). No SDK or J-Link software on this computer yet. Nothing built or flashed. |
+| 2026-12-05 | DAPLink checked: usable via OpenOCD for RAM load and debug. Flash backup and writing need our own RAM helper. The probe (CMSIS-DAP_LU, FW 1.0) answers, but is wired to a GD32 Cortex-M3 board (DPIDR 0x1ba01477), not the tag. Added `tools/openocd/da14585.cfg`. |
+| 2026-12-05 | Built `tools/sflash` (RAM stub + PC tool). Register addresses checked against the DA14585 datasheet rev 3.4. Simulator tests pass (4,241 C checks, 18 Python tests), and 3 planted bugs were all caught. On the real probe it correctly refused the GD32. Not yet run on the tag. |
+| 2026-12-05 | **Correction:** the tag is Type 4 (variant B, A41 104x212), not Type 1. The board record is blank (probably erased by an earlier reflash), so ESL-213 firmware would assume 122x250. Backup renamed to `tag1-type4-as-received.bin`; sflash wording fixed. |
+| 2026-12-05 | Decisions: write `a41-b` record, fixed key first, button on P0_4. Record written and verified (only 0x39000 changed). GCC build run from RAM: advertises as `Tag-6861E4`, CPU idles normally in our `main`. |
+| 2026-12-05 | Screen did not change: the default 7-step waveform does nothing on this panel's 10-step controller (BUSY ~0.2 s). Rebuilt with the panel's OTP waveform: BUSY ~3.65 s, a real refresh. OTP is now the default. You confirmed the clock appears. |
+| 2026-12-05 | You: no clock/calendar wanted. Find My step 1 done from RAM: key generator + firmware module (5 host tests pass); new backup `tag1-type4-with-record.bin`; public key at 0x041000; tag connectable 60 s at <key-0 address>, then sends Find My packets whose bytes match the prediction. |
+| 2026-12-05 | No Mac/iPhone needed (Docker + Apple ID with SMS 2FA). Clock/calendar off (`EPD_CLOCK 0`), static placeholder face. Firmware written to slot 2 (id 2) with HMCLOCK kept in slot 1 as fallback; boot from flash proven (RAM marker replaced), Find My works from flash. |
+| 2026-12-05 | First contact with the tag: DA14585 rev A, Type 1 (variant B, 122x250). It connects at 400 kHz, not 1 MHz. Stub worked first time (flash `A14013`, 512 KiB). Backup `backups/tag1-type1-as-received.bin` made (165 s, triple-checked) and verified. Found HMCLOCK-EN v5 in bank 1, not factory firmware. 0x40000 and up is empty. |
+| 2026-12-05 | Checked SDK 6.0.24.1464 instead of 6.0.22: OK with checks. Its changes are security features only. The linker/startup patch must be re-checked by hand, the project regenerated, and SUOTA anti-rollback checked. |
+| 2026-12-05 | SDK 6.0.24.1464 unpacked to `sdk/`. The startup bug is fixed upstream, so don't apply the ESL-213 patch. Generator anchors are OK. Anti-rollback is off for ESL-213 (callback not set). Image header unchanged. Next: choose the build route (e2 studio LLVM or plain GCC). |
+| 2026-12-05 | Plain GCC build working (`firmware/gcc`, 48 KB image). Fixed the SDK's GCC startup-table bug (proven on the ELF). ROM calls verified. You defined the product: tracker + static pages, button (hold = drawing mode, press = next page), Vietnamese. Not yet run on the tag. |
+| 2026-12-05 | Sleep on (extended sleep; kept awake only during redraws and firmware updates; screen and flash powered down when idle). Button on P0_4: short = next picture, hold 1.5 s = drawing mode (3 min connectable). 16 picture slots in flash from 0x42000. Phone page `web/index.html` written (draw, Vietnamese text, photos). All tested on the tag with a fake press via the probe; installed in slot 2 and booted from flash. Not yet measured: current. Not yet tried: real button, phone. |
+| 2026-12-05 | You: the real button works. Phone page served from this PC for a local try (`http://192.168.1.17:8000`, only the `web/` folder); GitHub Pages hosting comes after. Current meter: you will set it up later. |
+| 2026-12-05 | Local page try failed on every phone: browsers only allow Web Bluetooth on https pages (or localhost), and the page came over plain http from the PC. The page now says this clearly. Prepared `publish/`, a separate git folder holding only the page and a README, for GitHub Pages. Local server stopped. |
+| 2026-12-05 | You: the phone page works when opened locally, connected to the tag. You asked about grayscale: possible (4 levels) with our own waveform, but experimental; see the answer below. GitHub push waits for your repository name. |
+
+---
+
+## Glossary
+
+- **Bootloader / firmware slot (bank):** the chip's small built-in start-up program copies the firmware from one of two "slots" in the flash into working memory and starts it. Two slots let an update or a bad image fall back to the other.
+
+- **Advertisement key / private key:** the two halves of a Find My key pair. The tag broadcasts the public "advertisement key"; nearby iPhones use it to encrypt their location report. Only the private key (kept on your PC) can read those reports.
+- **Beacon / advertising:** short Bluetooth broadcasts a device sends so others can notice it, without connecting.
+- **Connectable vs non-connectable:** connectable advertising invites a phone to connect (needed to upload pictures). Find My packets are non-connectable.
+
+- **Waveform / LUT:** the timed sequence of voltages that moves the ink particles in an e-ink screen. "OTP" means the one stored inside the screen at the factory.
+
+- **DA14585**: the Bluetooth chip in the tag, made by Dialog (now Renesas).
+- **SDK**: the vendor's software kit (libraries, Bluetooth stack) that the
+  firmware is built on.
+- **OpenHaystack**: an open-source project that makes any Bluetooth device
+  send the same "lost item" signal as an AirTag, so passing iPhones report its
+  location.
+- **macless-haystack**: a newer OpenHaystack variant that does not need a Mac.
+  It runs in Docker and uses an Apple ID to fetch locations.
+- **Advertising**: short radio packets a Bluetooth device broadcasts so others
+  can see it. "Connectable" ones invite a connection. "Non-connectable" ones
+  only announce.
+- **Key / public key**: the 28-byte number that identifies your tag on Find My.
+  Only you hold the matching private key, so only you can read its locations.
+- **Key rotation**: switching to a different key every so often, so the tag
+  cannot be followed by a stranger.
+- **Random static address**: a Bluetooth address the device picks for itself,
+  rather than a factory one. Find My hides part of the key in it.
+- **Extended sleep**: the chip's low-power mode between radio events. It uses
+  microamps instead of milliamps.
+- **J-Link / SWD**: the programmer and the 4-wire connection used to write
+  firmware into the tag.
+- **DAPLink / CMSIS-DAP**: a cheaper, open standard debug probe. It speaks
+  the same SWD protocol as a J-Link.
+- **OpenOCD**: free software that drives a debug probe from the command line.
+- **Mailbox**: a small agreed area of the tag's RAM where the PC leaves a
+  command and the stub leaves the answer.
+- **Simulator**: software that pretends to be the chip and flash, so code can
+  be tested without hardware.
+- **Planted bug (mutation) test**: deliberately breaking the code to prove the
+  tests notice.
+- **CRC / checksum**: a short number computed from data. If any bit changes,
+  the number changes.
+- **Stub / RAM helper**: a tiny program loaded into the chip's RAM only to do
+  one job, here reading or writing the external flash chip.
+- **SUOTA**: "software update over the air", Dialog's way of updating the
+  firmware by Bluetooth.
+- **Flash dump**: a full copy of the tag's memory chip, used as a backup.
+- **µA / mA**: microamps and milliamps, units of current. A coin cell holds
+  about 220 mAh.
+- **Wake-up controller**: a tiny circuit that stays on while the chip sleeps
+  and wakes it when a chosen pin changes, here the button pin.
+- **Pull-up / pull-down resistor**: a weak built-in resistor that holds a pin
+  high (or low) when nothing else drives it. The button pulls the "pulled-up"
+  pin to ground, which reads as "pressed".
+- **Debounce**: ignoring the few milliseconds of rapid on/off "bounce" a
+  mechanical button makes when pressed.
+- **Web Bluetooth**: a browser feature that lets a web page talk to Bluetooth
+  devices. Chrome (Android, Windows, Mac, Linux) has it. iPhone browsers do
+  not, except special apps such as Bluefy.
+- **HTTPS**: the secure form of a web address. Browsers only allow Web
+  Bluetooth on pages served over HTTPS (or from the same computer,
+  "localhost").
+- **Dithering**: turning grey shades into patterns of black and white dots, so
+  photos look reasonable on a black-and-white screen.
+- **Secure context**: a page the browser trusts enough to allow powerful
+  features such as Bluetooth: one served over https, or from localhost.
+- **GitHub Pages**: GitHub's free website hosting. A repository's files are
+  served at https://<username>.github.io/<repository>/.

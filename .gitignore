@@ -1,0 +1,14 @@
+# Private: Find My keys (the private key must never leave this PC)
+keys/
+# Flash dumps of the physical tag
+backups/
+# Renesas SDK: download it yourself (licence does not allow redistribution)
+sdk/
+# Renesas datasheets (copyright)
+docs/datasheets/
+# Build outputs and local tooling
+firmware/gcc/build*/
+tools/sflash/build/
+tools/.venv/
+__pycache__/
+*.pyc
