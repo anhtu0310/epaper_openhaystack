@@ -716,6 +716,11 @@ there, then to try grey levels (as a setting in the code).
 - Docker is not installed on this PC yet.
 - The file you load into it, `keys/keychain1/keychain1_devices.json`, holds
   the private key. It stays on your own devices and never goes to GitHub.
+- **With a real Mac?** Still not in Apple's Find My app. The original
+  OpenHaystack Mac app can show it, but it relies on a Mail-app plug-in, and
+  Apple removed support for that kind of plug-in in macOS 14 (Sonoma). So it
+  only works on macOS 13 or older (13 needs a community patch).
+  macless-haystack remains the recommended way.
 
 ---
 
