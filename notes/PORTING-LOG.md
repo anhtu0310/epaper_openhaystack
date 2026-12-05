@@ -721,6 +721,12 @@ there, then to try grey levels (as a setting in the code).
   Apple removed support for that kind of plug-in in macOS 14 (Sonoma). So it
   only works on macOS 13 or older (13 needs a community patch).
   macless-haystack remains the recommended way.
+- **You have a Big Sur (macOS 11) Mac**, the system the OpenHaystack app
+  was made for. I read the app's source code (v0.5.3): its "Import
+  accessories" button takes a JSON list with `name`, `id` and a base64
+  `privateKey` (the raw 28-byte key). Our `keychain1_devices.json` already
+  has exactly that, so it can be imported without converting. The app
+  fetches reports for every imported accessory. Not yet tried on the Mac.
 
 ---
 
