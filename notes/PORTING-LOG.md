@@ -730,6 +730,168 @@ there, then to try grey levels (as a setting in the code).
 
 ---
 
+## Session 1, part 17 - 2026-12-05: first checks with real Apple devices, beacon logger, ESP32
+
+### Viewing the tracker from a Mac (OpenHaystack app)
+- You have a **Big Sur (macOS 11)** Mac, the system the original
+  OpenHaystack app was made for.
+- I read the app's source code (v0.5.3). Its "Import accessories" button
+  reads a JSON list with `name`, `id` and `privateKey` (the raw 28-byte key in
+  base64). Our `keychain1_devices.json` already has exactly that, so it
+  imports without conversion.
+- I copied that file (it holds the private key) to your USB stick, next to
+  your oscilloscope files, checked the copy, and unmounted the stick.
+  **Delete it from the stick after importing.**
+- **Result: the keychain shows a green dot in the app.** In the app's code,
+  green means "the Mac's own Bluetooth heard a Find My packet matching this
+  key in the last 2 minutes". So the key, the packet and the import are
+  right. (Orange would mean "reports received but not heard now"; red means
+  neither.)
+
+### Questions answered
+- **Can a friend's iPhone test it?** Yes. Any iPhone with Bluetooth, internet,
+  location and the Find My network on reports the tag. The location shows
+  up in the Mac app, not on that iPhone.
+- **Minimum iOS:** iOS 13 (when Apple started the offline-finding network),
+  so an iPhone 6s or newer.
+- **How often does it advertise?** Find My packet every 2 s on all three
+  advertising channels; connectable advertising every 0.69 s during the first
+  60 s after power-up and in drawing mode. A setting (`FINDMY_ADV_MS`) can
+  change the 2 s; a longer gap saves battery.
+- **Viewing on a phone:** possible with macless-haystack. A small server on
+  this PC does the Apple login; the phone only shows the map (Android app,
+  or the web page on iPhone, which needs an https server address, e.g. via
+  Tailscale). Not set up yet; Docker is not installed on this PC.
+
+### Beacon and signal-strength logger (`tools/beacon_log.py`)
+- Prints every packet the PC hears from your devices (time, device, Find My or
+  connectable, signal strength, gap since the previous one), saves them to a
+  CSV in `logs/` (kept off GitHub, it contains the addresses), and prints a
+  summary every minute.
+- Finds devices from **public** keys only: the keychain's key file, and
+  `keys/<name>/<name>.advkey` files for other OpenHaystack devices.
+- First test on the keychain: packets exactly 2.00 s apart, all matching the
+  key, about -45 dBm next to the PC. Longer gaps are packets the PC missed,
+  not packets the tag skipped.
+
+### Your ESP32 OpenHaystack test node
+- You pasted its keys. I saved only the advertisement key (public) as
+  `keys/esp32/esp32.advkey`; the private key was not stored anywhere.
+  (Because it was pasted into this chat, make a new key for that node if you
+  ever share the conversation.)
+- The logger now watches both. 30 s test: both heard, every packet matches
+  its key; the ESP32 was heard 4 times (shortest gap 4 s).
+
+### No location yet
+- After an hour with an iPhone 7 next to the tag, no location appeared in
+  the Mac app.
+- Ruled out: Apple's iOS 18.2 change (iPhones only accept "random static"
+  Bluetooth addresses). Our address is random static, and an iPhone 7 runs at
+  most iOS 15 anyway.
+- Proven fine: the tag's packet and key (green dot).
+- Open questions for you: the iPhone's Find My settings (iCloud signed in,
+  Find My iPhone and Find My network on, Location Services on), and whether
+  the Mac app shows its Mail plug-in as active (green) and any error on
+  reload. The app is from 2023 and may no longer be able to download reports.
+- The ESP32 node is a useful comparison: if it gets a location and the
+  keychain does not, the problem is on our side.
+- Reliable fallback test: macless-haystack on this PC with the same key file.
+
+---
+
+## Fixes and mistakes during parts 13-17 (all corrected)
+
+1. **Edit did not apply:** my first scripted change to the start-up code
+   (`user_periph_setup.c`) did not match the file's actual text, so nothing
+   was changed. I re-read the file and redid it. Same for one change in
+   the firmware-update start code.
+2. **Build error, flash chip-select name:** the start-up code used a name
+   (`FLASH_CS_PORT`) that only exists in another file. Fixed by naming the
+   pin directly (P0_3) with a comment.
+3. **Build error, missing declaration:** `user_advertise_operation` was used
+   before it was declared. Added the declaration to the header file.
+4. **Simplified the end of drawing mode:** the first version queued a
+   "show page" and then cancelled it again when there was no page. Rewritten
+   to choose once.
+5. **PC tool could not find the tag by name:** fixed to match the advertised
+   name or the address. And because connecting ends the 60 s connectable
+   window, the tool now does several steps over one connection.
+6. **Tag stopped being connectable during tests:** after 60 s it becomes a
+   beacon. For bench tests I built a variant with a 10-minute window
+   (`FINDMY_SETUP_SECS=600`); the installed firmware keeps 60 s.
+7. **My own read command was wrong once:** an address calculation in my debug
+   command printed a decimal number after "0x", so nothing was read. Redone
+   correctly; the tag was not affected.
+8. **Fake button press missed in sleep mode:** while the chip sleeps its pin
+   settings are switched off, so a single write did nothing. Repeating the
+   write for 2.5 s worked. A real button does not have this problem.
+9. **PC Bluetooth lost the tag** in a 10 s scan right after forgetting it;
+   a 20 s scan finds it.
+10. **Vietnamese test picture:** a line was too wide; smaller font.
+11. **Stopping the local web server also stopped my own command** (the
+    stop command matched its own text), so a log update did not run. Re-ran
+    it.
+12. **Phone page over plain http failed on every phone:** browsers only
+    allow Bluetooth on https pages. The page now explains this; the page is
+    hosted on GitHub Pages instead.
+13. **Logger printed a false "nothing heard"** at the very end. Fixed.
+14. **My scratch folder was cleared** between steps, so two downloaded files
+    from the OpenHaystack source landed in the project folder. I moved them
+    out (they were never committed), and moved the debug-probe helper
+    script into the project (`tools/openocd/ocd.sh`) so it cannot be lost.
+15. **Not a bug:** when the tag is restarted through the debug probe,
+    OpenOCD prints "Failed to write memory at 0x50000014". The restart cuts
+    off that write, as intended.
+
+---
+
+## Where things stand (handover for the next session) - updated 2026-12-05
+
+**Project on GitHub:** https://github.com/anhtu0310/epaper_openhaystack
+(public, branch `main`). Phone page: https://anhtu0310.github.io/epaper_openhaystack/
+once GitHub Pages is switched on (Settings → Pages → branch `main`, folder
+`/docs`); not yet confirmed.
+
+**The tag (Type 4, A41 104x212 screen), what is in its flash:**
+
+| Address | What |
+|---|---|
+| 0x02000 | firmware slot 1: HMCLOCK v5 (fallback) |
+| 0x14000 | firmware slot 2: **our firmware** (52,176 bytes, checksum 0x4577704f) |
+| 0x38000 / 0x39000 | product header / board record `a41-b` (written by us) |
+| 0x41000 | Find My public key, `keychain1` (1 key) |
+| 0x42000-0x51FFF | 16 picture slots: 3 and 5 = test pattern, 7 = Vietnamese test |
+
+Backups: `backups/tag1-type4-as-received.bin` (original) and
+`tag1-type4-with-record.bin` (the one `sflash.py write --backup` expects).
+
+**Working and tested:** Find My beacon (packet bytes verified; Mac app shows
+the green dot), sleep, button (you confirmed it works), 16 picture pages,
+drawing mode, phone page (worked locally in Chrome), PC tools.
+
+**Waiting on you:**
+1. Find My location: iPhone settings, and what the Mac app shows on reload
+   (Mail plug-in dot, errors). See part 17.
+2. Switch on GitHub Pages, then try the page on an iPhone with Bluefy.
+3. The tag on the debug probe for the grey-level work.
+4. Docker on this PC (`sudo apt install docker.io`) if we set up
+   macless-haystack.
+5. Current measurement, when your meter is set up.
+
+**Next work, in order:**
+1. **Grey levels** (approved): 4 levels via a hand-made waveform, as a build
+   setting that is **off by default**; start with one test image on the
+   bench. See part 14.
+2. macless-haystack, if the Mac app cannot download reports.
+3. Battery: measure, then tune `FINDMY_ADV_MS`.
+4. Rotating keys.
+5. Not yet explicitly confirmed by you: a cold start (battery out and in)
+   shows the stored picture.
+
+**How to resume (commands are in `notes/TECHNICAL-NOTES.md` section 17).**
+
+---
+
 ## Timeline
 
 | Date | What happened |
@@ -759,6 +921,7 @@ there, then to try grey levels (as a setting in the code).
 | 2026-12-05 | New `tools/beacon_log.py`: logs every packet the PC hears from the tag (time, Find My or connectable, signal strength, gap) to `logs/*.csv` (git-ignored), with a summary every minute. Uses only the public key file. First 30 s run: 9 Find My packets, all matching the key, gaps of exactly 2.00 s (longer gaps = packets the PC missed), signal -40 to -49 dBm next to the PC. |
 | 2026-12-05 | No location after 1 h with an iPhone 7 next to the tag. Checked: the iOS 18.2 change (iPhones only accept "random static" addresses) does not affect us; our address is random static, and an iPhone 7 runs at most iOS 15. The tag side is proven (green dot). Remaining suspects: the iPhone's Find My settings, or the 2023 Mac app no longer downloading reports from Apple. Next test: macless-haystack on this PC with the same key file. |
 | 2026-12-05 | You are also testing an ESP32 OpenHaystack node. Its advertisement key (public part only) is saved as `keys/esp32/esp32.advkey` (not on GitHub); the private key you pasted was not stored. `beacon_log.py` now watches several devices and has a "device" column. 30 s test: both heard, all packets match their keys (keychain every 2.00 s; ESP32 heard 4 times, shortest gap 4 s, so it either sends less often or the PC missed some). |
+| 2026-12-05 | Wrote part 17 (Mac app, USB copy, questions, logger, ESP32, no location yet), the list of fixes and mistakes for parts 13-17, and a "where things stand" handover section. Added `tools/openocd/ocd.sh` (debug-probe helper with retries). |
 
 ---
 

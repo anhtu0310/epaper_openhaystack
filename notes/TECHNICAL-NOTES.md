@@ -728,3 +728,77 @@ uses extended sleep. Battery life is days.
   write memory at 0x50000014", which is expected because the reset cuts the
   access): marker → 0x4ca19407 = new image word at 0x8000. kc_diag.pages 3,
   current 3, poll 73, then beacon at 60 s (findmy 44 ff 01 01) and sleeping.
+
+## 17. GitHub, Apple-side checks, beacon logger, resume commands (2026-12-05)
+
+### Repository
+- https://github.com/anhtu0310/epaper_openhaystack (public, `main`). Pushed over
+  SSH as anhtu0310 (key ~/.ssh/id_ed25519). The `gh` CLI is not installed.
+  Commits use `anhtu0310@users.noreply.github.com`.
+- `.gitignore`: keys/, backups/, sdk/, docs/datasheets/, firmware/gcc/build*/,
+  tools/sflash/build/, tools/.venv/, logs/, __pycache__.
+- Submodules: vendor/DA14585-ESL-213 @ 6bd35b9, vendor/HMCLOCK-EN @ a424ca6.
+- Licence GPL-3.0 (ESL-213 is GPL-3.0).
+- The notes are redacted before publishing: the key-0 address → `<key-0 address>`,
+  `Tag-58D8C5` → `Tag-XXXXXX`, payload → `<22 key bytes>`. Real values: keys/keychain1.
+- Phone page moved web/index.html → docs/index.html (GitHub Pages: branch main,
+  folder /docs). It shows an `isSecureContext` error when opened over plain http.
+  File:// in desktop Chrome works (user confirmed).
+
+### OpenHaystack Mac app (v0.5.3, seemoo-lab, main branch source)
+- `AccessoryController.importAccessories()`: JSON (JSONDecoder) or plist array of
+  `Accessory`. Required: `name` String, `id` Int, `privateKey` Data (base64; the
+  raw P-224 scalar, `BN_bin2bn`). Everything else is optional.
+  keychain1_devices.json has these, so it imports as is.
+- Reports are fetched for all accessories (`fetchReports(for: self.accessories)`).
+- List dot (`AccessoryListEntry.swift:76`): green = `isNearby` (the Mac's own BLE
+  scan matched `getAdvertisementKey()[6...]` within 120 s,
+  `AccessoryNearbyMonitor`); orange = `isActive`; red otherwise.
+  The user's keychain showed green.
+- Search-party token: `ReportsFetcher` directly, else the settings token, else
+  the Mail plug-in (`useMailPlugin`). The README requires macOS 11; the Mail
+  plug-in does not load on macOS 14+.
+- iOS 18.2: finders accept only random static addresses (Chapoly1305/FindMy
+  README). Ours sets addr[5] |= 0xC0, so it is random static.
+- Status: after 1 h with an iPhone 7 (iOS ≤ 15.8) nearby, no report. Not yet
+  diagnosed (finder settings vs the app's fetch path).
+
+### tools/beacon_log.py
+- bleak 3.1.0, BlueZ. `bluez={"filters": {"DuplicateData": True}}`, because bleak
+  sets DuplicateData False by default, which suppresses repeated identical
+  adverts.
+- Devices: keys/*/*_flash.bin (FMK1 blob) and keys/*/*.advkey (base64 adv key per
+  line). Options: `--keys`, `--adv-key L=B64`, `--only`. Address =
+  key[0]|0xC0, key[1..5].
+- Check: md[0]==0x12, md[3:25]==key[6:28], (md[25]&3)==key[0]>>6.
+- Measured: keychain gaps 2.00 s (multiples when missed); RSSI −40…−58 dBm at
+  ~1 m. ESP32 node: 4 packets in 30 s, shortest gap 4.01 s.
+
+### Grey levels (planned, approved, not started)
+- SSD16xx 4-grey: RAM 0x24 (BW) + 0x26 (RED) as 2 bits per pixel, and a custom LUT
+  whose LUT0..LUT3 drive the four combinations. The driver already supports
+  custom 10-step LUTs (`EPD_LUT_STEPS == 10`, group-major), as measured on A41.
+- Plan: a build flag (e.g. `EPD_GREY=0` by default), a 2-plane upload, the page
+  format extended (2 sectors per grey page, or a separate area above 0x52000),
+  and a phone-page option. Tune on the bench with one test image first.
+- Normal B/W refreshes keep the OTP waveform.
+
+### Resume commands
+```
+make -C firmware/gcc                                   # build (sleep on, OTP waveform)
+make -C firmware/gcc B=$PWD/firmware/gcc/build-bench DEFS="-DEPD_SUOTA=1 -DEPD_INIT_FROM_OTP=1 -DFINDMY_SETUP_SECS=600"
+make -C firmware/gcc B=$PWD/firmware/gcc/build-nosleep DEFS="-DEPD_SUOTA=1 -DEPD_INIT_FROM_OTP=1 -DKC_NO_SLEEP=1 -DFINDMY_SETUP_SECS=20"
+python3 -I tools/findmy/test_findmy.py; python3 -I tools/findmy/test_keychain.py; make -C tools/sflash test
+tools/openocd/ocd.sh -c 'ram_load_run firmware/gcc/build/hema_epd_clock.elf'     # RAM test, nothing written
+E=firmware/gcc/build/hema_epd_clock.elf; arm-none-eabi-nm $E | grep -E ' (kc_diag|findmy_diag|s_poll_count|s_current)'
+tools/openocd/ocd.sh -c 'echo "[read_memory 0x<kc_diag> 8 12]"'                  # sleeps(u32) short(u16) long(u16) holds result pages
+tools/openocd/ocd.sh -c 'mwh 0x5000300E 0x200' -c 'sleep 2200' -c 'mwh 0x5000300E 0x100'  # fake long press (no-sleep build)
+make -C firmware/gcc bank DUMP=$PWD/backups/tag1-type4-with-record.bin
+python3 -I tools/sflash/sflash.py --speed 400 write firmware/gcc/build/bank2.bin --addr 0x14000 --backup backups/tag1-type4-with-record.bin --yes
+tools/openocd/ocd.sh -c halt -c 'mwh 0x50000012 0x00A0' -c 'mwh 0x50000012 0x80A0'   # boot from flash (ROM path)
+tools/.venv/bin/python tools/keychain_ble.py --name Tag-XXXXXX "status" "upload 3 test" "next"
+tools/.venv/bin/python tools/beacon_log.py --minutes 5
+```
+- kc_diag layout: u32 sleeps, u16 presses_short, u16 presses_long, u8 awake_holds,
+  u8 last_result, u8 pages, u8 reserved.
+- findmy_diag: u8 undirect_status, nonconn_status, beacon_starts, setup_timeouts.
