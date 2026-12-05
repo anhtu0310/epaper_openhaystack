@@ -703,6 +703,22 @@ there, then to try grey levels (as a setting in the code).
 
 ---
 
+## Session 1, part 16 - 2026-12-05: how to see the tracker on an iPhone
+
+- An OpenHaystack tag **cannot be added to Apple's Find My app**. Apple only
+  lists its own devices and certified accessories there.
+- Passing iPhones still report the tag's location to Apple without knowing
+  it is not an AirTag. Those reports are encrypted with the tag's key.
+- To read them you run **macless-haystack** on a computer (this PC is fine):
+  two Docker containers, one that logs in to Apple with an Apple ID (2FA by
+  SMS) and one that fetches and decrypts the reports. Its web page then shows
+  the tag on a map, and works on an iPhone in Safari.
+- Docker is not installed on this PC yet.
+- The file you load into it, `keys/keychain1/keychain1_devices.json`, holds
+  the private key. It stays on your own devices and never goes to GitHub.
+
+---
+
 ## Timeline
 
 | Date | What happened |
