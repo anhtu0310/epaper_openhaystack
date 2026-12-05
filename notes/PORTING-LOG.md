@@ -752,6 +752,7 @@ there, then to try grey levels (as a setting in the code).
 | 2026-12-05 | You: the phone page works when opened locally, connected to the tag. You asked about grayscale: possible (4 levels) with our own waveform, but experimental; see the answer below. GitHub push waits for your repository name. |
 | 2026-12-05 | Project prepared for GitHub: private/licensed files excluded, tag address and key bytes replaced by placeholders in the notes, page moved to `docs/index.html`, GPL-3.0 licence, README, first commit made locally. Waiting for the repository name. |
 | 2026-12-05 | Pushed to https://github.com/anhtu0310/epaper_openhaystack (public, branch `main`). Phone page will be at https://anhtu0310.github.io/epaper_openhaystack/ once Pages is switched on (Settings → Pages → main, /docs). |
+| 2026-12-05 | Copied `keychain1_devices.json` (private key file, 248 bytes, checked identical) to your USB stick for importing on the Big Sur Mac; the stick's other files were left alone, and it was unmounted. Delete it from the stick after importing. |
 
 ---
 
