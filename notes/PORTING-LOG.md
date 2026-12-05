@@ -756,6 +756,7 @@ there, then to try grey levels (as a setting in the code).
 | 2026-12-05 | Q: can a friend's iPhone test it? Yes: any iPhone with Bluetooth, internet, location and the Find My network on (the default) reports the tag when nearby, including your own. The tag must be in Find My mode (not the first 60 s after power-up, not drawing mode). Reports appear in the Mac app, not on the friend's phone. |
 | 2026-12-05 | **First check on a real Apple device:** the key file imported into OpenHaystack on your Big Sur Mac, and the keychain shows a **green dot**. In the app's code, green means the Mac's own Bluetooth heard a Find My packet that matches this key in the last 2 minutes. So the key, the packet format and the import are all right. It does not yet prove location reports arrive from Apple (that shows as a location on the map). |
 | 2026-12-05 | Q: can locations be viewed on a phone? Yes, with macless-haystack (v2.7.2, March 2026): a small server on this PC does the Apple login and download; the phone only shows the map: the Android app (APK), or the web page on iPhone (needs an https server address). Away from home the phone reaches this PC through Tailscale. Not set up yet; needs Docker. |
+| 2026-12-05 | New `tools/beacon_log.py`: logs every packet the PC hears from the tag (time, Find My or connectable, signal strength, gap) to `logs/*.csv` (git-ignored), with a summary every minute. Uses only the public key file. First 30 s run: 9 Find My packets, all matching the key, gaps of exactly 2.00 s (longer gaps = packets the PC missed), signal -40 to -49 dBm next to the PC. |
 
 ---
 
@@ -831,3 +832,5 @@ there, then to try grey levels (as a setting in the code).
   is one saved snapshot; pushing copies the snapshots to GitHub.
 - **Submodule**: a pointer inside one git project to another project at an
   exact version, instead of a copy of its files.
+- **RSSI**: "received signal strength", in dBm. Closer to 0 is stronger:
+  about -40 is right next to the receiver, -90 is the edge of range.

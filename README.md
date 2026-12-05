@@ -38,6 +38,7 @@ On the tag, hold the button until it shows DRAWING MODE, then press Connect.
 | `tools/openocd/da14585.cfg` | OpenOCD target config, RAM load (`ram_load_run`) |
 | `tools/findmy` | Find My key generator and host tests |
 | `tools/keychain_ble.py` | PC Bluetooth tool: upload pictures, manage pages |
+| `tools/beacon_log.py` | log every beacon heard: time, mode, RSSI, interval (CSV in `logs/`) |
 | `docs/index.html` | the phone page |
 | `notes/PORTING-LOG.md` | plain-English project log; `TECHNICAL-NOTES.md` has the evidence |
 | `vendor/` | ESL-213 and HMCLOCK-EN as git submodules |

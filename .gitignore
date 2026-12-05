@@ -12,3 +12,5 @@ tools/sflash/build/
 tools/.venv/
 __pycache__/
 *.pyc
+# Beacon logs (contain the tag address)
+logs/
