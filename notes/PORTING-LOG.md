@@ -755,6 +755,7 @@ there, then to try grey levels (as a setting in the code).
 | 2026-12-05 | Copied `keychain1_devices.json` (private key file, 248 bytes, checked identical) to your USB stick for importing on the Big Sur Mac; the stick's other files were left alone, and it was unmounted. Delete it from the stick after importing. |
 | 2026-12-05 | Q: can a friend's iPhone test it? Yes: any iPhone with Bluetooth, internet, location and the Find My network on (the default) reports the tag when nearby, including your own. The tag must be in Find My mode (not the first 60 s after power-up, not drawing mode). Reports appear in the Mac app, not on the friend's phone. |
 | 2026-12-05 | **First check on a real Apple device:** the key file imported into OpenHaystack on your Big Sur Mac, and the keychain shows a **green dot**. In the app's code, green means the Mac's own Bluetooth heard a Find My packet that matches this key in the last 2 minutes. So the key, the packet format and the import are all right. It does not yet prove location reports arrive from Apple (that shows as a location on the map). |
+| 2026-12-05 | Q: can locations be viewed on a phone? Yes, with macless-haystack (v2.7.2, March 2026): a small server on this PC does the Apple login and download; the phone only shows the map: the Android app (APK), or the web page on iPhone (needs an https server address). Away from home the phone reaches this PC through Tailscale. Not set up yet; needs Docker. |
 
 ---
 
