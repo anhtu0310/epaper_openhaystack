@@ -423,18 +423,22 @@ static const struct gapm_configuration user_gapm_conf = {
 static const struct connection_param_configuration user_connection_param_conf = {
     /// Connection interval minimum measured in ble double slots (1.25ms)
     /// use the macro MS_TO_DOUBLESLOTS to convert from milliseconds (ms) to double slots
-    .intv_min = MS_TO_DOUBLESLOTS(10),
+    .intv_min = MS_TO_DOUBLESLOTS(15),
 
     /// Connection interval maximum measured in ble double slots (1.25ms)
     /// use the macro MS_TO_DOUBLESLOTS to convert from milliseconds (ms) to double slots
-    .intv_max = MS_TO_DOUBLESLOTS(20),
+    .intv_max = MS_TO_DOUBLESLOTS(30),
 
     /// Latency measured in connection events
     .latency = 0,
 
     /// Supervision timeout measured in timer units (10 ms)
     /// use the macro MS_TO_TIMERUNITS to convert from milliseconds (ms) to timer units
-    .time_out = MS_TO_TIMERUNITS(1250),
+    /* Keychain: 4 s, requested ~1 s after connecting (user_on_connection).
+     * A screen refresh blocks the CPU for up to ~0.5 s (panel wake-up
+     * 323 ms + script 135 ms, measured 2026-12-06), longer than Linux's
+     * default 420 ms timeout. 15-30 ms / 4 s also meets Apple's rules. */
+    .time_out = MS_TO_TIMERUNITS(4000),
 
     /// Minimum Connection Event Duration measured in ble double slots (1.25ms)
     /// use the macro MS_TO_DOUBLESLOTS to convert from milliseconds (ms) to double slots

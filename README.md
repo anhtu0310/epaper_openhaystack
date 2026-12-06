@@ -10,7 +10,16 @@ panel), turned into a keychain:
   pages; **short press** on the button shows the next one.
 - **Drawing mode**: **hold the button 1.5 s**, then draw, write text
   (Vietnamese works) or send a photo from a phone with the
-  [phone page](docs/index.html) (Web Bluetooth).
+  [phone page](docs/index.html) (Web Bluetooth). The tag shows a QR code that
+  opens the page.
+- **Owner password** (challenge/answer; the password never goes over the air):
+  without it nobody can draw, change pages or settings, or update the firmware.
+- **Status screen** (battery volts and %, Find My, settings, uptime) when no
+  picture is stored and as the last stop of the button cycle.
+- **Slideshow**: next picture every 1 h … 7 days, or off.
+- **Elder / child mode**: "I am lost, please call…" contact pages with
+  call-me QR codes; the button only cycles those pages and returns to page 1.
+- The phone page shows battery, signal strength and the tag's settings.
 - Extended sleep between radio packets for coin-cell life.
 
 Built on [seriaTvT/DA14585-ESL-213](https://github.com/seriaTvT/DA14585-ESL-213)
@@ -37,9 +46,10 @@ On the tag, hold the button until it shows DRAWING MODE, then press Connect.
 | `tools/sflash` | back up / write the tag's SPI flash through a CMSIS-DAP (DAPLink) probe + OpenOCD |
 | `tools/openocd/da14585.cfg` | OpenOCD target config, RAM load (`ram_load_run`) |
 | `tools/findmy` | Find My key generator and host tests |
-| `tools/keychain_ble.py` | PC Bluetooth tool: upload pictures, manage pages |
+| `tools/keychain_ble.py` | PC Bluetooth tool: upload pictures, manage pages, password, settings |
+| `tools/make_qr.py` | regenerates the drawing-mode QR code (`kc_qr.h`) for another web address |
 | `tools/beacon_log.py` | log every beacon heard: time, device, mode, RSSI, interval (CSV in `logs/`); watches the keychain key blob and any `keys/<name>/<name>.advkey` (public advertisement key, e.g. an ESP32 OpenHaystack node) |
-| `docs/index.html` | the phone page |
+| `docs/index.html` | the phone page (`docs/qrcode.js`: qrcode-generator, MIT, Kazuhiko Arase) |
 | `notes/PORTING-LOG.md` | plain-English project log; `TECHNICAL-NOTES.md` has the evidence |
 | `vendor/` | ESL-213 and HMCLOCK-EN as git submodules |
 

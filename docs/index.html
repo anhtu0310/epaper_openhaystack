@@ -7,6 +7,7 @@
 <style>
   :root { --ink: #1b1b1b; --paper: #fbfaf7; --line: #d9d6cf; --accent: #2f6f5e; --warn: #a3412f; }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
          color: var(--ink); background: #f1efea; }
   header { display: flex; gap: .6rem; align-items: center; padding: .7rem 1rem;
@@ -15,15 +16,19 @@
   main { max-width: 760px; margin: 0 auto; padding: 1rem; display: grid; gap: 1rem; }
   section { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: .9rem; }
   h2 { font-size: .95rem; margin: 0 0 .6rem; }
-  button, select, input[type=text], input[type=number] {
+  h3 { font-size: .88rem; margin: .8rem 0 .4rem; }
+  button, select, input[type=text], input[type=number], input[type=password], input[type=tel], textarea {
     font: inherit; padding: .45rem .7rem; border-radius: 7px; border: 1px solid var(--line); background: #fff; color: var(--ink); }
+  textarea { width: 100%; min-height: 3.2em; resize: vertical; }
   button { cursor: pointer; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.on { outline: 2px solid var(--accent); }
   button:disabled { opacity: .45; cursor: default; }
   .row { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+  .grow { flex: 1; min-width: 10em; }
   #status { font-size: .85rem; color: #555; }
   #status.err { color: var(--warn); }
+  .warnbox { background: #fbeee9; border: 1px solid #e7c3b8; color: var(--warn); border-radius: 7px; padding: .5rem .7rem; font-size: .88rem; }
   .stage { background: #e7e4dd; border-radius: 8px; padding: .6rem; display: flex; justify-content: center; touch-action: none; }
   #view { image-rendering: pixelated; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); width: 100%; max-width: 636px; touch-action: none; }
   .tools { margin-top: .6rem; }
@@ -33,10 +38,24 @@
   .slot.used { border-color: #9bb9ae; }
   .slot.cur { outline: 2px solid var(--accent); }
   .slot.sel { background: #e6f0ec; }
+  .slot.contact { border-style: dashed; border-color: #b08a2f; }
   .muted { color: #666; font-size: .85rem; }
   .bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: .4rem; }
   .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .1s; }
   label { font-size: .85rem; }
+  .info { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: .5rem; }
+  .tile { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: .45rem .6rem; }
+  .tile .k { font-size: .75rem; color: #666; }
+  .tile .v { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+  .tile .s { font-size: .75rem; color: #666; }
+  .meter { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: .25rem; }
+  .meter > div { height: 100%; background: var(--accent); }
+  .meter.low > div { background: var(--warn); }
+  .previews { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: .5rem; }
+  .previews canvas { width: 100%; image-rendering: pixelated; background: #fff; border: 1px solid var(--line); border-radius: 4px; }
+  .crow { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; margin-bottom: .4rem; }
+  .crow input { width: 100%; }
+  details summary { cursor: pointer; font-size: .85rem; color: #444; }
 </style>
 </head>
 <body>
@@ -48,6 +67,22 @@
   <section>
     <div id="status">Not connected. On the tag: hold the button until it shows DRAWING MODE, then press Connect.</div>
     <div class="bar"><div id="progress"></div></div>
+    <div id="login" class="row tools" hidden>
+      <input id="pw" type="password" class="grow" placeholder="Owner password" autocomplete="current-password">
+      <label><input id="pwremember" type="checkbox" checked> Remember on this device</label>
+      <button id="unlock" class="primary">Unlock</button>
+    </div>
+    <div id="nopw" class="warnbox tools" hidden>This tag has no password: anyone who can connect while it is in drawing mode can change it.
+      Set one under <b>Settings</b>.</div>
+  </section>
+
+  <section>
+    <h2>Tag info</h2>
+    <div class="info" id="info"><div class="muted">Connect to see the tag's battery, signal and settings.</div></div>
+    <div class="row tools">
+      <label><input id="autorefresh" type="checkbox" checked> Update every 4 s</label>
+      <span class="muted">Signal strength is the phone as the tag hears it.</span>
+    </div>
   </section>
 
   <section>
@@ -85,22 +120,85 @@
       <button id="show" disabled>Show on tag</button>
       <button id="load">Edit thumbnail</button>
       <button id="del" disabled>Delete</button>
+      <button id="showstatus" disabled>Show status screen</button>
     </div>
     <p class="muted">The tag cannot send pictures back, so thumbnails are the copies this browser saved.
-      A short press on the tag's button cycles through the pages.</p>
+      A short press on the tag's button goes through the pages, then the status screen.
+      Dashed slots (☎) hold the elder/child contact pages.</p>
+  </section>
+
+  <section>
+    <h2>Elder / child contact pages</h2>
+    <p class="muted">For someone who may get lost: the tag shows who to call. In <b>elder mode</b> the tag shows only
+      these pages, the button goes through them and returns to page 1 after 2 minutes, and drawing mode needs a
+      5-second hold. Each phone number gets a QR code a helper can scan to call.</p>
+    <div class="row">
+      <label>Language on the tag
+        <select id="elang"><option value="vi">Tiếng Việt</option><option value="en">English</option></select></label>
+    </div>
+    <h3>Person wearing the tag</h3>
+    <div class="row"><input id="ename" type="text" class="grow" placeholder="Name, e.g. Bà Nguyễn Thị Lan"></div>
+    <h3>Who to call (first one is on page 1)</h3>
+    <div id="econtacts"></div>
+    <h3>Home address (optional)</h3>
+    <textarea id="eaddr" placeholder="Số nhà, đường, phường, quận, thành phố"></textarea>
+    <h3>Medical notes (optional)</h3>
+    <textarea id="emed" placeholder="e.g. Bị tiểu đường, dị ứng penicillin, nhóm máu O"></textarea>
+    <div class="row tools"><button id="epreview">Make pages</button>
+      <label><input id="eon" type="checkbox" checked> Turn elder mode on after saving</label></div>
+    <div class="previews tools" id="epages"></div>
+    <div class="row tools"><button id="esave" class="primary" disabled>Save contact pages to the tag</button>
+      <span class="muted" id="eslots"></span></div>
+  </section>
+
+  <section>
+    <h2>Settings</h2>
+    <h3>Owner password</h3>
+    <div class="row">
+      <input id="newpw" type="password" class="grow" placeholder="New password" autocomplete="new-password">
+      <input id="newpw2" type="password" class="grow" placeholder="Repeat it" autocomplete="new-password">
+      <button id="setpw" disabled>Set password</button>
+      <button id="rmpw" disabled>Remove</button>
+    </div>
+    <p class="muted">Without the password nobody can draw, change pages, change settings or update the firmware.
+      Set it with no stranger nearby: the very first password is sent only lightly scrambled.
+      Forgotten password: it can only be cleared with the debug probe (see the project notes).</p>
+    <h3>Slideshow</h3>
+    <div class="row">
+      <select id="slide">
+        <option value="0">Off (saves the most battery)</option>
+        <option value="1">Every hour</option><option value="3">Every 3 hours</option>
+        <option value="6">Every 6 hours</option><option value="12">Every 12 hours</option>
+        <option value="24">Every day</option><option value="48">Every 2 days</option>
+        <option value="168">Every week</option>
+      </select>
+      <button id="setslide" disabled>Apply</button>
+    </div>
+    <p class="muted">Changes to the next picture on its own. Each change is one screen refresh (about 4 s of panel power).</p>
+    <h3>Elder mode</h3>
+    <div class="row">
+      <button id="elderon" disabled>Turn on</button>
+      <button id="elderoff" disabled>Turn off</button>
+      <span class="muted" id="elderstate"></span>
+    </div>
   </section>
 </main>
 
+<script src="qrcode.js"></script>
 <script>
 'use strict';
-/* Protocol - see firmware/hema_epd_clock/src/keychain.h and tools/keychain_ble.py */
+/* Protocol - see firmware/hema_epd_clock/src/keychain.h, kc_auth.h,
+ * tools/keychain_ble.py and notes/TECHNICAL-NOTES.md section 18. */
 const CMD_SERVICE = '677fb260-1fc0-42c5-ab6e-e64e0c591714';
 const CMD_CHAR    = 'c0339b97-4239-4aea-a775-988f9c4d2548';
 const STATUS_CHAR = 'f2edaa0b-ce5d-4897-ab67-d6f7a3cc453a';
 const IMG_SERVICE = '86c08205-f21a-4257-aabd-4602d25c2448';
 const IMG_CHAR    = '855c0ea3-ae40-4bab-8a7a-52d86e9a5a2b';
 const RESULTS = { 0: 'ok', 1: 'bad slot', 2: 'wrong size', 3: 'flash error', 4: 'empty slot',
-                  5: 'no picture uploaded', 6: 'busy', 0xFE: 'working…', 0xFF: '' };
+                  5: 'no picture uploaded', 6: 'busy', 7: 'password needed or wrong', 8: 'bad setting',
+                  0xFE: 'working…', 0xFF: '' };
+const STATUS_PAGE = 0xFE;
+const SALT = 'epaper-keychain/v1', ROUNDS = 100000;
 
 /* Panel: native W x H (portrait), shown landscape (rotation 270 as on the tag). */
 let W = 104, H = 212;                 // updated from the tag's status
@@ -112,10 +210,14 @@ let work = document.createElement('canvas');      // landscape H x W, black/whit
 let wctx = work.getContext('2d', { willReadFrequently: true });
 let tool = 'pen', undo = [], selected = null, tagName = '';
 let dev = null, cmdChar = null, statusChar = null, imgChar = null, st = null;
+let key = null;                       // password key (Uint8Array 16) once logged in
+let busyNow = false;
 
 function setStatus(msg, err = false) { const s = $('status'); s.textContent = msg; s.classList.toggle('err', err); }
 function progress(f) { $('progress').style.width = `${Math.round(f * 100)}%`; }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+const unhex = (s) => new Uint8Array(s.match(/../g).map((h) => parseInt(h, 16)));
 
 /* ---------- drawing surface ---------- */
 function resize(w, h) {
@@ -130,12 +232,13 @@ function resize(w, h) {
 }
 function redraw() { vctx.imageSmoothingEnabled = false; vctx.drawImage(work, 0, 0); }
 function snapshot() { undo.push(wctx.getImageData(0, 0, work.width, work.height)); if (undo.length > 30) undo.shift(); }
-function threshold() {           // keep the surface strictly black/white
-  const d = wctx.getImageData(0, 0, work.width, work.height), p = d.data;
+function thresholdCtx(ctx, w, h) {   // keep a surface strictly black/white
+  const d = ctx.getImageData(0, 0, w, h), p = d.data;
   for (let i = 0; i < p.length; i += 4) { const v = (p[i] * 299 + p[i+1] * 587 + p[i+2] * 114) / 1000 < 128 ? 0 : 255;
     p[i] = p[i+1] = p[i+2] = v; p[i+3] = 255; }
-  wctx.putImageData(d, 0, 0);
+  ctx.putImageData(d, 0, 0);
 }
+function threshold() { thresholdCtx(wctx, work.width, work.height); }
 function toPixel(ev) {
   const r = view.getBoundingClientRect();
   return [Math.floor((ev.clientX - r.left) * view.width / r.width), Math.floor((ev.clientY - r.top) * view.height / r.height)];
@@ -202,11 +305,11 @@ function dither(d) {             // Floyd-Steinberg to black/white
   for (let i = 0; i < w * h; i++) { p[4*i] = p[4*i+1] = p[4*i+2] = g[i]; p[4*i+3] = 255; }
 }
 
-/* Landscape surface -> native framebuffer: px = y, py = H-1-x (ROTATE 270),
+/* Landscape canvas -> native framebuffer: px = y, py = H-1-x (ROTATE 270),
  * row-major, MSB first, 1 = white. Same as tools/keychain_ble.py pack(). */
-function packFrame() {
+function packCanvas(canvas) {
   const wb = (W + 7) >> 3, fb = new Uint8Array(wb * H).fill(0xff);
-  const p = wctx.getImageData(0, 0, work.width, work.height).data;
+  const p = canvas.getContext('2d').getImageData(0, 0, H, W).data;
   for (let x = 0; x < H; x++) for (let y = 0; y < W; y++) {
     if (p[4 * (y * H + x)] < 128) { const px = y, py = H - 1 - x; fb[py * wb + (px >> 3)] &= ~(0x80 >> (px & 7)); }
   }
@@ -214,29 +317,34 @@ function packFrame() {
 }
 
 /* ---------- local thumbnails ---------- */
-const key = (slot) => `kc:${tagName || 'tag'}:${W}x${H}:${slot}`;
-function saveThumb(slot) { try { localStorage.setItem(key(slot), work.toDataURL('image/png')); } catch (e) {} }
-function thumb(slot) { return localStorage.getItem(key(slot)); }
+const thumbKey = (slot) => `kc:${tagName || 'tag'}:${W}x${H}:${slot}`;
+function saveThumb(slot, canvas = work) { try { localStorage.setItem(thumbKey(slot), canvas.toDataURL('image/png')); } catch (e) {} }
+function thumb(slot) { return localStorage.getItem(thumbKey(slot)); }
 
 function renderPages() {
   const box = $('pages'); box.innerHTML = '';
-  const mask = st ? st.mask : 0;
+  const mask = st ? st.mask : 0, emask = st ? st.elderMask || 0 : 0;
   for (let s = 0; s < SLOTS; s++) {
     const el = document.createElement('div');
-    el.className = 'slot' + (mask >> s & 1 ? ' used' : '') + (st && st.current === s ? ' cur' : '') + (selected === s ? ' sel' : '');
+    el.className = 'slot' + (mask >> s & 1 ? ' used' : '') + (st && st.current === s ? ' cur' : '')
+      + (selected === s ? ' sel' : '') + (emask >> s & 1 ? ' contact' : '');
     const c = document.createElement('canvas'); c.width = H; c.height = W;
     const t = thumb(s);
     if (t && (mask >> s & 1)) { const im = new Image(); im.onload = () => c.getContext('2d').drawImage(im, 0, 0); im.src = t; }
-    el.append(c, document.createTextNode(`${s + 1}${mask >> s & 1 ? '' : ' · empty'}`));
+    el.append(c, document.createTextNode(`${s + 1}${emask >> s & 1 ? ' ☎' : ''}${mask >> s & 1 ? '' : ' · empty'}`));
     el.onclick = () => { selected = s; renderPages(); buttons(); };
     box.append(el);
   }
 }
 function buttons() {
-  const on = !!cmdChar, used = st && selected !== null && (st.mask >> selected & 1);
+  const on = !!cmdChar && !!st && st.authed, used = st && selected !== null && (st.mask >> selected & 1);
   $('save').disabled = !(on && selected !== null);
   $('show').disabled = !(on && used);
   $('del').disabled = !(on && used);
+  $('showstatus').disabled = !on;
+  ['setpw', 'setslide', 'elderon', 'elderoff'].forEach((id) => $(id).disabled = !on);
+  $('rmpw').disabled = !(on && st.pwSet);
+  $('esave').disabled = !(on && contactPages.length > 0);
 }
 $('load').onclick = () => {
   if (selected === null) return setStatus('Select a slot first.');
@@ -244,17 +352,52 @@ $('load').onclick = () => {
   const im = new Image(); im.onload = () => { snapshot(); wctx.drawImage(im, 0, 0); threshold(); redraw(); }; im.src = t;
 };
 
+/* ---------- password (see firmware kc_auth.h) ---------- */
+async function deriveKey(password) {
+  if (!password) return new Uint8Array(16);           // "no password"
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(SALT),
+                                                iterations: ROUNDS }, base, 128);
+  return new Uint8Array(bits);
+}
+async function mac(k, label, nonce) {           // HMAC-SHA256(k, label || nonce), first 16 bytes
+  const hk = await crypto.subtle.importKey('raw', k, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const msg = new Uint8Array(4 + nonce.length); msg.set(new TextEncoder().encode(label)); msg.set(nonce, 4);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', hk, msg)).slice(0, 16);
+}
+async function cryptoSelfTest() {               // same numbers as tools/findmy/test_kc_auth.py
+  const k = await deriveKey('1234');
+  const m = await mac(k, 'AUTH', unhex('00112233445566778899aabbccddeeff'));
+  if (hex(k) !== 'c61de2ed0ae7156dc85461472b37a6c0' || hex(m) !== '2011522a904e5c3d25a3a293041e030a')
+    throw new Error('This browser computes the password check differently. Please report it.');
+}
+const savedKeyName = () => `kcpw:${tagName}`;
+
 /* ---------- Bluetooth ---------- */
+/* Web Bluetooth allows one GATT operation at a time: everything goes through this queue. */
+let gattQ = Promise.resolve();
+function gatt(fn) { const p = gattQ.then(fn, fn); gattQ = p.catch(() => {}); return p; }
+
 function decode(v) {
-  const s = { w: v.getUint16(10, true), h: v.getUint16(12, true), refreshing: v.byteLength > 17 && v.getUint8(17) !== 0 };
+  const u8 = (i) => v.getUint8(i), u16 = (i) => v.getUint16(i, true);
+  const s = { w: u16(10), h: u16(12), refreshing: v.byteLength > 17 && u8(17) !== 0 };
   if (v.byteLength >= 26) {
-    s.current = v.getUint8(21) === 0xff ? null : v.getUint8(21);
-    s.mask = v.getUint16(22, true); s.result = v.getUint8(24);
-    s.drawing = !!(v.getUint8(25) & 1); s.findmy = !!(v.getUint8(25) & 2);
+    s.current = u8(21) === 0xff ? null : u8(21);
+    s.mask = u16(22); s.result = u8(24);
+    s.drawing = !!(u8(25) & 1); s.findmy = !!(u8(25) & 2); s.imageShown = !!(u8(25) & 4);
   } else { s.mask = 0; s.result = 0xff; }
+  s.v5 = v.byteLength >= 64 && u8(0) >= 5;
+  if (s.v5) {
+    const f = u8(29);
+    Object.assign(s, { mv: u16(26), pct: u8(28), pwSet: !!(f & 1), authed: !!(f & 2), elder: !!(f & 4),
+      statusShown: !!(f & 8), slideH: u16(30), elderMask: u16(32), rssi: u8(34) === 0x7f ? null : v.getInt8(34),
+      fw: `${u8(35) >> 4}.${u8(35) & 15}`, uptimeH: u16(36), findmyMs: u16(38), sleeps: v.getUint32(40, true),
+      pressShort: u16(44), pressLong: u16(46), tempC: u8(14) === 0x80 ? null : v.getInt8(14),
+      nonce: new Uint8Array(v.buffer, v.byteOffset + 48, 16).slice() });
+  } else { s.authed = true; s.pwSet = false; }          // older firmware: no password
   return s;
 }
-async function readStatus() { st = decode(await statusChar.readValue()); return st; }
+async function readStatus() { st = decode(await gatt(() => statusChar.readValue())); return st; }
 async function waitIdle(timeoutMs = 30000) {
   const t0 = Date.now();
   for (;;) {
@@ -264,25 +407,51 @@ async function waitIdle(timeoutMs = 30000) {
     await sleep(250);
   }
 }
+async function write(text) {
+  const data = new TextEncoder().encode(text);
+  await gatt(() => cmdChar.writeValueWithResponse ? cmdChar.writeValueWithResponse(data) : cmdChar.writeValue(data));
+}
 async function command(text) {
-  await cmdChar.writeValueWithResponse(new TextEncoder().encode(text));
+  await write(text);
   await sleep(300);
   const s = await waitIdle();
   if (s.result !== 0) throw new Error(`Tag says: ${RESULTS[s.result] || s.result}`);
   return s;
 }
-async function uploadFrame() {
-  const fb = packFrame();
+async function uploadFrame(fb) {
   for (let off = 0; off < fb.length; off += 20) {
     const part = fb.slice(off, off + 20);
-    if (imgChar.writeValueWithoutResponse) await imgChar.writeValueWithoutResponse(part);
-    else await imgChar.writeValue(part);
+    await gatt(() => imgChar.writeValueWithoutResponse ? imgChar.writeValueWithoutResponse(part) : imgChar.writeValue(part));
     progress(off / fb.length);
   }
   progress(1);
   await sleep(500);
-  await waitIdle(30000);            // the tag draws it (~4 s)
+  const s = await waitIdle(30000);            // the tag draws it (~4 s)
+  if (s.result === 7) throw new Error('Tag says: password needed');
 }
+
+async function login(k) {                     // true if the tag accepted the key
+  const s = await readStatus();
+  await write(`AUTH(${hex(await mac(k, 'AUTH', s.nonce))})`);
+  await sleep(200);
+  return (await readStatus()).authed;
+}
+async function afterLogin() {
+  $('login').hidden = true;
+  $('nopw').hidden = st.pwSet;
+  setStatus(`Connected to ${tagName} · ${W}×${H} · ${countBits(st.mask)} page(s) stored${st.findmy ? ' · Find My key OK' : ''}`);
+  $('slide').value = String(st.slideH || 0);
+  renderPages(); renderInfo(); buttons();
+}
+$('unlock').onclick = async () => {
+  try {
+    const k = await deriveKey($('pw').value);
+    if (!await login(k)) { setStatus('Wrong password. After 3 wrong tries the tag hangs up.', true); return; }
+    key = k; $('pw').value = '';
+    if ($('pwremember').checked) localStorage.setItem(savedKeyName(), hex(k)); else localStorage.removeItem(savedKeyName());
+    await afterLogin();
+  } catch (e) { setStatus(e.message, true); }
+};
 
 $('connect').onclick = async () => {
   if (!window.isSecureContext) {
@@ -290,47 +459,268 @@ $('connect').onclick = async () => {
               'Open it from an https:// address (e.g. GitHub Pages) or from http://localhost on the same computer.', true); return;
   }
   if (!navigator.bluetooth) {
-    setStatus('This browser has no Web Bluetooth. Use Chrome on Android or a desktop, or on iPhone the Bluefy browser app.', true); return;
+    setStatus('This browser has no Web Bluetooth. Use Chrome on Android or a desktop. On iPhone, open this page in the Bluefy app.', true); return;
   }
   try {
+    await cryptoSelfTest();
     setStatus('Choose your tag (Tag-XXXXXX)…');
     dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [CMD_SERVICE] }], optionalServices: [IMG_SERVICE] });
     tagName = dev.name || '';
     dev.addEventListener('gattserverdisconnected', () => {
-      cmdChar = statusChar = imgChar = null; buttons(); $('connect').textContent = 'Connect';
+      cmdChar = statusChar = imgChar = null; key = null; buttons(); $('connect').textContent = 'Connect';
+      $('login').hidden = true;
       setStatus('Disconnected. The tag is back to Find My mode; hold its button to draw again.');
     });
-    const gatt = await dev.gatt.connect();
-    const svc = await gatt.getPrimaryService(CMD_SERVICE);
+    const server = await dev.gatt.connect();
+    const svc = await server.getPrimaryService(CMD_SERVICE);
     cmdChar = await svc.getCharacteristic(CMD_CHAR);
     statusChar = await svc.getCharacteristic(STATUS_CHAR);
-    imgChar = await (await gatt.getPrimaryService(IMG_SERVICE)).getCharacteristic(IMG_CHAR);
+    imgChar = await (await server.getPrimaryService(IMG_SERVICE)).getCharacteristic(IMG_CHAR);
     await readStatus();
     if (st.w && st.h && (st.w !== W || st.h !== H)) resize(st.w, st.h);
     $('connect').textContent = 'Connected';
-    setStatus(`Connected to ${tagName} · ${W}×${H} · ${countBits(st.mask)} page(s) stored${st.findmy ? ' · Find My key OK' : ''}`);
-    renderPages(); buttons();
+    if (!st.v5) setStatus('This tag runs older firmware (no password, no tag info). Drawing still works.');
+    if (st.authed) { key = new Uint8Array(16); return afterLogin(); }
+    const saved = localStorage.getItem(savedKeyName());
+    if (saved && await login(unhex(saved))) { key = unhex(saved); return afterLogin(); }
+    if (saved) localStorage.removeItem(savedKeyName());
+    $('login').hidden = false; $('pw').focus();
+    setStatus(`Connected to ${tagName}. Enter the owner password to unlock it.`);
+    renderInfo(); buttons();
   } catch (e) { setStatus(`Could not connect: ${e.message}`, true); }
 };
 const countBits = (m) => { let n = 0; for (; m; m &= m - 1) n++; return n; };
 
 async function busy(label, fn) {
+  busyNow = true;
   document.querySelectorAll('section button').forEach((b) => b.disabled = true);
   try { setStatus(label); await fn(); } catch (e) { setStatus(e.message, true); }
-  finally { document.querySelectorAll('section button').forEach((b) => b.disabled = false); progress(0); buttons(); renderPages(); }
+  finally { busyNow = false; document.querySelectorAll('section button').forEach((b) => b.disabled = false);
+            progress(0); buttons(); renderPages(); renderInfo(); }
 }
 $('save').onclick = () => busy(`Sending the picture to slot ${selected + 1}…`, async () => {
   const slot = selected;
-  await uploadFrame();
+  if (st.elderMask >> slot & 1 && !confirm(`Slot ${slot + 1} holds a contact page. Replace it with this drawing?`)) return;
+  await uploadFrame(packCanvas(work));
   setStatus(`Saving to slot ${slot + 1}…`);
   await command(`PAGE_SAVE(${slot})`);
+  if (st.elderMask >> slot & 1) await command(`ELDER(${st.elder ? 1 : 0},${st.elderMask & ~(1 << slot)})`);
   saveThumb(slot);
   setStatus(`Saved to slot ${slot + 1}. It is on the screen now.`);
 });
 $('show').onclick = () => busy('Showing it on the tag…', async () => { await command(`PAGE_SHOW(${selected})`); setStatus(`Slot ${selected + 1} is on the screen.`); });
 $('del').onclick = () => busy('Deleting…', async () => {
   if (!confirm(`Delete page ${selected + 1} from the tag?`)) return;
-  await command(`PAGE_DEL(${selected})`); localStorage.removeItem(key(selected)); setStatus(`Slot ${selected + 1} deleted.`);
+  await command(`PAGE_DEL(${selected})`); localStorage.removeItem(thumbKey(selected)); setStatus(`Slot ${selected + 1} deleted.`);
+});
+$('showstatus').onclick = () => busy('Drawing the status screen…', async () => { await command('SHOW_STATUS()'); setStatus('The status screen is on the tag.'); });
+
+/* ---------- tag info ---------- */
+function fmtUptime(h) { return h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h} h`; }
+function rssiText(r) { return r === null ? 'measuring…' : r > -60 ? 'strong' : r > -75 ? 'good' : r > -85 ? 'weak' : 'very weak'; }
+function slideText(h) { return !h ? 'off' : h % 24 ? `every ${h} h` : `every ${h / 24} day${h > 24 ? 's' : ''}`; }
+function tile(k, v, s = '', meter = null) {
+  const m = meter === null ? '' : `<div class="meter${meter < 20 ? ' low' : ''}"><div style="width:${Math.max(0, Math.min(100, meter))}%"></div></div>`;
+  return `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div>${m}<div class="s">${s}</div></div>`;
+}
+function renderInfo() {
+  const box = $('info');
+  if (!st || !cmdChar) { box.innerHTML = '<div class="muted">Connect to see the tag\'s battery, signal and settings.</div>'; return; }
+  if (!st.v5) { box.innerHTML = '<div class="muted">Older firmware: only pages are available.</div>'; return; }
+  const cur = st.current === STATUS_PAGE ? 'status screen' : st.current === null ? '—' : `page ${st.current + 1}`;
+  box.innerHTML = [
+    tile('Battery', `${(st.mv / 1000).toFixed(2)} V · ${st.pct}%`, st.pct < 20 ? 'replace the coin cell soon' : 'CR2032 coin cell', st.pct),
+    tile('Signal (phone → tag)', st.rssi === null ? '—' : `${st.rssi} dBm`, rssiText(st.rssi)),
+    tile('Temperature', st.tempC === null ? '—' : `${st.tempC} °C`, 'screen sensor, at the last refresh'),
+    tile('Find My', st.findmy ? 'ON' : 'no key', st.findmy ? `one packet every ${(st.findmyMs / 1000).toFixed(1)} s` : 'not beaconing'),
+    tile('Name', tagName || '—', `firmware ${st.fw}`),
+    tile('Running for', fmtUptime(st.uptimeH), 'since the battery went in'),
+    tile('Showing', cur, `${countBits(st.mask)} of 16 slots used`),
+    tile('Mode', st.elder ? 'elder' : 'normal', `slideshow ${slideText(st.slideH)}`),
+    tile('Password', st.pwSet ? 'set' : 'NONE', st.authed ? 'unlocked' : 'locked'),
+    tile('Sleep / button', `${st.sleeps}`, `sleeps · presses ${st.pressShort} short, ${st.pressLong} long`),
+  ].join('');
+  $('elderstate').textContent = `Now ${st.elder ? 'ON' : 'off'}; ${countBits(st.elderMask)} contact page(s) on the tag.`;
+}
+setInterval(async () => {
+  if (!$('autorefresh').checked || !statusChar || busyNow) return;
+  try { await readStatus(); renderInfo(); } catch (e) { /* link dropping: the disconnect handler reports it */ }
+}, 4000);
+
+/* ---------- settings ---------- */
+async function setPassword(newPw) {
+  const nk = await deriveKey(newPw);
+  const s = await readStatus();
+  const wrap = await mac(s.pwSet ? key : new Uint8Array(16), 'WRAP', s.nonce);
+  await command(`SETPW(${hex(nk.map((b, i) => b ^ wrap[i]))})`);
+  key = nk;
+  if (newPw && $('pwremember').checked) localStorage.setItem(savedKeyName(), hex(nk)); else localStorage.removeItem(savedKeyName());
+  $('nopw').hidden = !!newPw;
+}
+$('setpw').onclick = () => busy('Setting the password…', async () => {
+  const a = $('newpw').value, b = $('newpw2').value;
+  if (a.length < 4) throw new Error('Use at least 4 characters.');
+  if (a !== b) throw new Error('The two passwords are different.');
+  await setPassword(a); $('newpw').value = $('newpw2').value = '';
+  setStatus('Password set. This browser remembers it' + ($('pwremember').checked ? '.' : ' only for this connection.'));
+});
+$('rmpw').onclick = () => busy('Removing the password…', async () => {
+  if (!confirm('Remove the password? Anyone could then change the tag while it is in drawing mode.')) return;
+  await setPassword(''); setStatus('Password removed.');
+});
+$('setslide').onclick = () => busy('Saving the slideshow setting…', async () => {
+  await command(`SLIDE(${+$('slide').value})`); setStatus(`Slideshow: ${slideText(+$('slide').value)}.`);
+});
+$('elderon').onclick = () => busy('Turning elder mode on…', async () => {
+  if (!st.elderMask) throw new Error('Save some contact pages first (section above).');
+  await command(`ELDER(1,${st.elderMask})`); setStatus('Elder mode is on: the tag shows the contact pages.');
+});
+$('elderoff').onclick = () => busy('Turning elder mode off…', async () => {
+  await command(`ELDER(0,${st.elderMask})`); setStatus('Elder mode is off. The contact pages are kept.');
+});
+
+/* ---------- elder / child contact pages ---------- */
+const TXT = {
+  vi: { lost: 'TÔI BỊ LẠC', call: 'Xin hãy gọi giúp:', more: 'NGƯỜI THÂN KHÁC', addr: 'ĐỊA CHỈ NHÀ', med: 'THÔNG TIN Y TẾ',
+        name: 'Tên', scan: 'Quét mã để gọi' },
+  en: { lost: 'I AM LOST', call: 'Please call:', more: 'OTHER CONTACTS', addr: 'HOME ADDRESS', med: 'MEDICAL INFO',
+        name: 'Name', scan: 'Scan to call' },
+};
+const FORM_KEY = 'kc-elder-form';
+function contactRow(i) {
+  return `<div class="crow"><input id="cn${i}" type="text" placeholder="${i ? 'Another relative' : 'Main contact'}, e.g. Con trai - Minh">
+          <input id="cp${i}" type="tel" placeholder="Phone, e.g. 0912 345 678"></div>`;
+}
+$('econtacts').innerHTML = [0, 1, 2].map(contactRow).join('');
+const formIds = ['elang', 'ename', 'eaddr', 'emed', 'cn0', 'cp0', 'cn1', 'cp1', 'cn2', 'cp2'];
+try { const f = JSON.parse(localStorage.getItem(FORM_KEY) || '{}'); formIds.forEach((id) => { if (f[id] !== undefined) $(id).value = f[id]; }); } catch (e) {}
+formIds.forEach((id) => $(id).addEventListener('input', () => {
+  const f = {}; formIds.forEach((k) => f[k] = $(k).value); localStorage.setItem(FORM_KEY, JSON.stringify(f));
+}));
+
+function newPage() {
+  const c = document.createElement('canvas'); c.width = H; c.height = W;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, H, W); x.fillStyle = '#000'; x.textBaseline = 'top';
+  return [c, x];
+}
+function font(px, bold = true) { return `${bold ? 'bold ' : ''}${px}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`; }
+/* Word-wrap text into lines no wider than maxW at the context's current font. */
+function wrap(x, text, maxW) {
+  const out = [];
+  for (const para of String(text).split('\n')) {
+    let line = '';
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      const t = line ? `${line} ${word}` : word;
+      if (x.measureText(t).width <= maxW || !line) line = t; else { out.push(line); line = word; }
+    }
+    out.push(line);
+  }
+  return out;
+}
+/* Largest font (between lo and hi px) at which text fits the box. */
+function fitText(x, text, maxW, maxH, hi, lo = 11, bold = true) {
+  for (let px = hi; px >= lo; px--) {
+    x.font = font(px, bold);
+    const lines = wrap(x, text, maxW);
+    if (lines.length * px * 1.15 <= maxH && lines.every((l) => x.measureText(l).width <= maxW)) return [px, lines];
+  }
+  x.font = font(lo, bold); return [lo, wrap(x, text, maxW)];
+}
+/* One line of text, shrunk until it fits maxW (never wrapped, never cut). */
+function fitLine(x, text, maxW, hi, lo = 8, bold = true) {
+  let px = hi;
+  for (; px > lo; px--) { x.font = font(px, bold); if (x.measureText(text).width <= maxW) break; }
+  x.font = font(px, bold); return px;
+}
+function line(x, text, maxW, hi, lo, left, top, bold = true) { const px = fitLine(x, text, maxW, hi, lo, bold); x.fillText(text, left, top); return px; }
+function drawLines(x, lines, px, left, top) { lines.forEach((l, i) => x.fillText(l, left, top + i * px * 1.15)); }
+function header(x, text) {             // white text on a black band
+  x.fillStyle = '#000'; x.fillRect(0, 0, H, 20);
+  x.fillStyle = '#fff'; x.font = font(15); x.fillText(text, 5, 3); x.fillStyle = '#000';
+}
+/* QR (tel: link) at the right edge, full height. Returns its width. */
+function drawQR(x, data) {
+  const q = qrcode(0, 'M'); q.addData(data); q.make();
+  const n = q.getModuleCount(), scale = Math.floor((W - 4) / (n + 2)), size = (n + 2) * scale;
+  const left = H - size, top = Math.floor((W - size) / 2);
+  x.fillStyle = '#fff'; x.fillRect(left, top, size, size); x.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++)
+    if (q.isDark(r, c)) x.fillRect(left + (c + 1) * scale, top + (r + 1) * scale, scale, scale);
+  return size;
+}
+const telOf = (p) => 'tel:' + p.replace(/[^\d+]/g, '');
+
+let contactPages = [];          // canvases
+function makeContactPages() {
+  const T = TXT[$('elang').value], name = $('ename').value.trim();
+  const contacts = [0, 1, 2].map((i) => ({ who: $(`cn${i}`).value.trim(), phone: $(`cp${i}`).value.trim() })).filter((c) => c.phone);
+  const pages = [];
+  if (contacts.length) {
+    /* Page 1: I am lost, please call <main contact>, QR to call. */
+    const [c, x] = newPage(), main = contacts[0];
+    const qw = drawQR(x, telOf(main.phone)), tw = H - qw - 6;
+    x.fillStyle = '#000'; x.fillRect(0, 0, tw + 2, 22);
+    x.fillStyle = '#fff'; line(x, T.lost, tw - 6, 18, 10, 4, 3); x.fillStyle = '#000';
+    x.font = font(12); x.fillText(T.call, 4, 25);
+    line(x, main.who, tw - 4, 14, 9, 4, 38);
+    line(x, main.phone, tw - 4, 26, 12, 4, 55);
+    if (name) {          /* below the number: one line if it fits, else two */
+      const [px, l] = fitText(x, `${T.name}: ${name}`, tw - 4, W - 82, 14, 9);
+      const shown = l.slice(0, Math.max(1, Math.floor((W - 82) / (px * 1.15))));
+      drawLines(x, shown, px, 4, W - shown.length * px * 1.15);
+    }
+    pages.push(c);
+  }
+  if (contacts.length > 1) {
+    /* Page 2: the other relatives; QR for the second one. */
+    const [c, x] = newPage();
+    const qw = drawQR(x, telOf(contacts[1].phone)), tw = H - qw - 6;
+    x.fillStyle = '#000'; x.fillRect(0, 0, tw + 2, 20); x.fillStyle = '#fff';
+    line(x, T.more, tw - 6, 15, 9, 4, 3); x.fillStyle = '#000';
+    const rest = contacts.slice(1), rowH = Math.floor((W - 24) / rest.length);
+    rest.forEach((ct, i) => {
+      const top = 24 + i * rowH;
+      line(x, ct.who, tw - 4, Math.min(13, Math.floor(rowH * .35)), 8, 4, top, false);
+      line(x, ct.phone, tw - 4, Math.min(22, Math.floor(rowH * .5)), 10, 4, top + rowH * .42);
+    });
+    pages.push(c);
+  }
+  for (const [title, id] of [[T.addr, 'eaddr'], [T.med, 'emed']]) {
+    const text = $(id).value.trim(); if (!text) continue;
+    const [c, x] = newPage(); header(x, title);
+    const [px, l] = fitText(x, text, H - 10, W - 26, 24, 10);
+    drawLines(x, l, px, 5, 24);
+    pages.push(c);
+  }
+  pages.forEach((c) => thresholdCtx(c.getContext('2d'), H, W));
+  return pages.slice(0, 4);
+}
+/* Contact pages go in the top slots: 1 page -> slot 16, 4 pages -> slots 13-16. */
+const contactSlots = (n) => Array.from({ length: n }, (_, i) => SLOTS - n + i);
+$('epreview').onclick = () => {
+  contactPages = makeContactPages();
+  const box = $('epages'); box.innerHTML = '';
+  contactPages.forEach((c) => box.append(c));
+  $('eslots').textContent = contactPages.length
+    ? `${contactPages.length} page(s) → slots ${contactSlots(contactPages.length).map((s) => s + 1).join(', ')}`
+    : 'Add at least one phone number.';
+  buttons();
+};
+$('esave').onclick = () => busy('Saving the contact pages…', async () => {
+  const slots = contactSlots(contactPages.length);
+  const clash = slots.filter((s) => (st.mask >> s & 1) && !(st.elderMask >> s & 1));
+  if (clash.length && !confirm(`Slots ${clash.map((s) => s + 1).join(', ')} hold pictures. Replace them with contact pages?`)) return;
+  for (let i = 0; i < slots.length; i++) {
+    setStatus(`Sending contact page ${i + 1} of ${slots.length}…`);
+    await uploadFrame(packCanvas(contactPages[i]));
+    await command(`PAGE_SAVE(${slots[i]})`);
+    saveThumb(slots[i], contactPages[i]);
+  }
+  const newMask = slots.reduce((m, s) => m | (1 << s), 0);
+  for (let s = 0; s < SLOTS; s++)          // old contact pages that are no longer used
+    if ((st.elderMask >> s & 1) && !(newMask >> s & 1) && (st.mask >> s & 1)) { await command(`PAGE_DEL(${s})`); localStorage.removeItem(thumbKey(s)); }
+  await command(`ELDER(${$('eon').checked ? 1 : 0},${newMask})`);
+  setStatus(`Contact pages saved. Elder mode is ${$('eon').checked ? 'on' : 'off'}.`);
 });
 
 resize(W, H);

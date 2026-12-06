@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Host tests for keychain.c's pure parts: page header, page cycling, button.
+"""Host tests for keychain.c's pure parts: page header, page cycling, button,
+settings record, command parser.
 
 Run:  python3 -I tools/findmy/test_keychain.py
 """
@@ -18,7 +19,8 @@ LONG_MS, POLL_MS, DEBOUNCE_MS = 1500, 50, 30
 
 
 class Btn(ctypes.Structure):
-    _fields_ = [("active", ctypes.c_bool), ("long_sent", ctypes.c_bool), ("held_ms", ctypes.c_uint16)]
+    _fields_ = [("active", ctypes.c_bool), ("long_sent", ctypes.c_bool), ("held_ms", ctypes.c_uint16),
+                ("long_ms", ctypes.c_uint16)]
 
 
 def setUpModule():
@@ -34,6 +36,23 @@ def setUpModule():
     lib.kc_next_page.restype = ctypes.c_uint8
     lib.kc_page_header_ok.restype = ctypes.c_bool
     lib.kc_btn_poll.restype = ctypes.c_int
+    lib.kc_cycle_next.restype = ctypes.c_uint8
+    lib.kc_settings_decode.restype = ctypes.c_bool
+    lib.kc_parse_cmd.restype = ctypes.c_int
+
+
+class Settings(ctypes.Structure):
+    _fields_ = [("slide_hours", ctypes.c_uint16), ("elder", ctypes.c_uint8), ("pw_set", ctypes.c_uint8),
+                ("elder_mask", ctypes.c_uint16), ("key", ctypes.c_uint8 * 16)]
+
+
+class Cmd(ctypes.Structure):
+    _fields_ = [("id", ctypes.c_int), ("arg", ctypes.c_uint32 * 2), ("hex", ctypes.c_uint8 * 16)]
+
+
+# kc_cmd_id_t
+NONE, BAD, SAVE, SHOW, DEL, NEXT, STATUS, AUTH, SETPW, SLIDE, ELDER = range(11)
+STATUS_PAGE, NO_PAGE = 0xFE, 0xFF
 
 
 class PageHeader(unittest.TestCase):
@@ -79,11 +98,106 @@ class NextPage(unittest.TestCase):
         self.assertEqual(lib.kc_next_page(1, 200), 0)          # bad "from" starts at 0
 
 
+class Cycle(unittest.TestCase):
+    def walk(self, mask, with_status, n=6, start=NO_PAGE):
+        seq, cur = [], start
+        for _ in range(n):
+            cur = lib.kc_cycle_next(mask, cur, with_status)
+            seq.append(cur)
+        return seq
+
+    def test_pages_then_status(self):
+        self.assertEqual(self.walk(0b100100, True), [2, 5, STATUS_PAGE, 2, 5, STATUS_PAGE])
+
+    def test_without_status(self):
+        self.assertEqual(self.walk(0b100100, False), [2, 5, 2, 5, 2, 5])
+
+    def test_empty(self):
+        self.assertEqual(self.walk(0, True, 3), [STATUS_PAGE] * 3)
+        self.assertEqual(self.walk(0, False, 2), [NO_PAGE] * 2)
+
+    def test_from_status_and_from_removed_page(self):
+        self.assertEqual(lib.kc_cycle_next(1 << 9, STATUS_PAGE, True), 9)
+        self.assertEqual(lib.kc_cycle_next(1 << 9, 3, True), 9)        # page 3 was deleted
+        self.assertEqual(lib.kc_cycle_next(1 << 9, 12, True), STATUS_PAGE)
+        self.assertEqual(lib.kc_cycle_next(1 << 9, 12, False), 9)
+
+
+class SettingsRecord(unittest.TestCase):
+    def test_roundtrip_and_layout(self):
+        s = Settings(slide_hours=48, elder=1, pw_set=1, elder_mask=0xF000)
+        for i in range(16):
+            s.key[i] = i * 7
+        raw = (ctypes.c_uint8 * 32)()
+        lib.kc_settings_encode(ctypes.byref(s), raw)
+        b = bytes(raw)
+        self.assertEqual(b[:4], b"KS01")
+        self.assertEqual(b[4:12], (48).to_bytes(2, "little") + b"\x01\x01" + (0xF000).to_bytes(2, "little") + b"\xff\xff")
+        self.assertEqual(b[12:28], bytes(i * 7 for i in range(16)))
+        self.assertEqual(int.from_bytes(b[28:32], "little"), zlib.crc32(b[:28]))
+        out = Settings()
+        self.assertTrue(lib.kc_settings_decode(raw, ctypes.byref(out)))
+        self.assertEqual((out.slide_hours, out.elder, out.pw_set, out.elder_mask), (48, 1, 1, 0xF000))
+        self.assertEqual(bytes(out.key), bytes(s.key))
+
+    def test_erased_and_damaged_give_defaults(self):
+        out = Settings(slide_hours=5, pw_set=1)
+        self.assertFalse(lib.kc_settings_decode((ctypes.c_uint8 * 32)(*([0xFF] * 32)), ctypes.byref(out)))
+        self.assertEqual((out.slide_hours, out.elder, out.pw_set, out.elder_mask), (0, 0, 0, 0))
+        s = Settings(slide_hours=3, pw_set=1)
+        raw = (ctypes.c_uint8 * 32)()
+        lib.kc_settings_encode(ctypes.byref(s), raw)
+        raw[13] ^= 1                                   # one key bit flipped
+        self.assertFalse(lib.kc_settings_decode(raw, ctypes.byref(out)))
+        self.assertEqual(out.pw_set, 0)
+
+
+class Commands(unittest.TestCase):
+    def parse(self, text):
+        c = Cmd()
+        data = text.encode()
+        r = lib.kc_parse_cmd(data, len(data), ctypes.byref(c))
+        self.assertEqual(r, c.id)
+        return c
+
+    def test_pages(self):
+        c = self.parse("PAGE_SAVE(12)")
+        self.assertEqual((c.id, c.arg[0]), (SAVE, 12))
+        self.assertEqual(self.parse("PAGE_SHOW(0)").id, SHOW)
+        self.assertEqual(self.parse("PAGE_DEL(15)\n").id, DEL)
+        self.assertEqual(self.parse("PAGE_NEXT()").id, NEXT)
+        self.assertEqual(self.parse("SHOW_STATUS()").id, STATUS)
+
+    def test_settings(self):
+        c = self.parse("ELDER(1,61440)")
+        self.assertEqual((c.id, c.arg[0], c.arg[1]), (ELDER, 1, 61440))
+        c = self.parse("ELDER(0, 0)")
+        self.assertEqual((c.id, c.arg[0], c.arg[1]), (ELDER, 0, 0))
+        c = self.parse("SLIDE(168)")
+        self.assertEqual((c.id, c.arg[0]), (SLIDE, 168))
+
+    def test_hex(self):
+        key = bytes(range(0xA0, 0xB0))
+        c = self.parse("AUTH(" + key.hex() + ")")
+        self.assertEqual((c.id, bytes(c.hex)), (AUTH, key))
+        c = self.parse("SETPW(" + key.hex().upper() + ")")
+        self.assertEqual((c.id, bytes(c.hex)), (SETPW, key))
+
+    def test_bad(self):
+        for t in ("PAGE_SAVE()", "PAGE_SAVE(x)", "PAGE_SAVE(3", "ELDER(1)", "SLIDE(1,2,3)",
+                  "AUTH(00)", "AUTH(" + "0" * 31 + "g)", "AUTH(" + "0" * 33 + ")", "SLIDE(99999999999)"):
+            self.assertEqual(self.parse(t).id, BAD, t)
+
+    def test_not_ours(self):
+        for t in ("TEXT(1,2,'hi')", "CLEAR(1)", "PAGE", "", "AUT(00)"):
+            self.assertEqual(self.parse(t).id, NONE, t)
+
+
 class Button(unittest.TestCase):
     def run_press(self, held_ms):
         """Press for held_ms (polled every POLL_MS), then release. Events in order."""
         b = Btn()
-        lib.kc_btn_press(ctypes.byref(b))
+        lib.kc_btn_press(ctypes.byref(b), LONG_MS)
         events, t = [], DEBOUNCE_MS
         while True:
             t += POLL_MS
@@ -104,7 +218,7 @@ class Button(unittest.TestCase):
 
     def test_long_fires_at_threshold_not_release(self):
         b = Btn()
-        lib.kc_btn_press(ctypes.byref(b))
+        lib.kc_btn_press(ctypes.byref(b), LONG_MS)
         t = DEBOUNCE_MS
         while t < LONG_MS - POLL_MS:
             t += POLL_MS
@@ -120,9 +234,20 @@ class Button(unittest.TestCase):
         self.assertEqual(lib.kc_btn_poll(ctypes.byref(b), True, POLL_MS), 0)
         self.assertFalse(b.active)
 
+    def test_elder_threshold(self):
+        b = Btn()
+        lib.kc_btn_press(ctypes.byref(b), 5000)
+        events = []
+        for _ in range(int(4900 / POLL_MS)):              # 4.9 s held: nothing yet
+            events.append(lib.kc_btn_poll(ctypes.byref(b), True, POLL_MS))
+        self.assertEqual(set(events), {0})
+        for _ in range(3):
+            events.append(lib.kc_btn_poll(ctypes.byref(b), True, POLL_MS))
+        self.assertIn(2, events)
+
     def test_no_overflow(self):
         b = Btn()
-        lib.kc_btn_press(ctypes.byref(b))
+        lib.kc_btn_press(ctypes.byref(b), LONG_MS)
         for _ in range(3000):
             lib.kc_btn_poll(ctypes.byref(b), True, POLL_MS)
         self.assertGreater(b.held_ms, 60000)

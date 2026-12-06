@@ -799,6 +799,158 @@ there, then to try grey levels (as a setting in the code).
 
 ---
 
+## Session 2 - 2026-12-06: status screen, QR code, password, slideshow, elder mode
+
+**What you asked for:** remove the test pages; when there is no picture show a
+status screen with the battery; a QR code to the website in drawing mode; a
+password so strangers cannot change the tag; a slideshow that can be switched
+off; more technical information on the website; an "elder mode" with contact
+pages for an elderly person or a child who gets lost. You also picked grey
+levels, a battery display and phone-page upgrades from my list, then asked to
+keep those for later (saved, not started).
+
+**Your design choices (asked 2026-12-06):**
+- Security: an owner password. The browser remembers it. The tag checks it
+  with a challenge/answer (see glossary), so the password itself never goes
+  over the air.
+- Elder mode: "locked contact mode". Only the contact pages show. The button
+  cycles through them, and the tag goes back to contact page 1 two minutes
+  after a press. Drawing mode needs a 5-second hold, so the wearer does not
+  open it by accident. Normal pictures are kept, only hidden.
+- Slideshow: off, 1 h, 3 h, 6 h, 12 h, 1 day, 2 days or 7 days.
+- Status screen: shown when there are no pictures, and as the last stop of the
+  button cycle. Redrawn once a day while it is showing, so the battery number
+  stays fresh.
+
+### What the tag now does (new firmware "kc 2.0", built but not yet on the tag)
+
+- **Status screen** instead of the old "KEYCHAIN / no pictures yet" text. It
+  shows the battery (volts and percent, in a black band at the top), whether
+  Find My is on, the tag's name, pages used, the slideshow setting, normal or
+  elder mode, whether a password is set, the temperature, how long it has run,
+  and the firmware version. A short press after the last picture shows it.
+- **Drawing mode screen** now has a QR code. Scanning it with a phone opens
+  the website (https://anhtu0310.github.io/epaper_openhaystack/). Next to it:
+  the tag's name, "open for 3 min", "press: cancel", and a black "NO
+  PASSWORD!" warning while no password is set. (On an iPhone the camera opens
+  Safari, which has no Bluetooth; open the page in the Bluefy app instead.)
+- **Password.** Once set, nobody can draw, change pages, change settings or
+  update the firmware without it. Three wrong tries and the tag hangs up.
+  Holding the button is still needed too: the tag is only reachable in drawing
+  mode or in the first minute after the battery goes in.
+- **Slideshow.** The tag changes to the next picture on its own after the
+  chosen time. Off by default. It never changes while a phone is connected.
+- **Elder mode** as described above.
+- **More information for the website:** battery, signal strength, settings,
+  running time, sleep and button counters (the "status report", 64 bytes now).
+
+### What the website now does
+
+- Asks for the password when the tag has one, and can remember it.
+- A **Tag info** panel, updated every 4 seconds: battery (volts, percent, a
+  bar that turns red below 20%), signal strength (how well the tag hears the
+  phone), temperature, Find My, name and firmware, running time, which page is
+  showing, mode and slideshow, password state, sleep and button counters.
+- **Settings:** set, change or remove the password; slideshow; elder mode on
+  or off; a "Show status screen" button.
+- **Elder / child contact pages:** fill in a form (name, up to 3 people to
+  call, home address, medical notes, Vietnamese or English labels). The page
+  makes up to 4 screen pages: "TÔI BỊ LẠC - Xin hãy gọi giúp" with the main
+  number in large digits, the other relatives, the address, the medical notes.
+  Each phone number gets a QR code: a helper scans it and the phone offers to
+  call. The pages go into the top slots (16, 15, …) and elder mode is
+  switched on. The form is remembered in the browser so it can be edited
+  later.
+- Fixed an old display bug: rows meant to be hidden (the text options) were
+  always visible.
+
+### How it was checked (no tag needed)
+
+- A **preview tool** draws the status and drawing-mode screens on the PC with
+  the tag's own drawing code. I looked at the pictures and fixed two layout
+  problems (the "%" was cut off; "DRAWING" overlapped "MODE"). A QR reader
+  (OpenCV) reads the QR in the picture as the website address, for both
+  screen sizes.
+- The **password maths** (SHA-256/HMAC) gives exactly the same answers as
+  Python's own, and the website's version (the browser's built-in crypto)
+  gives the same fixed test numbers.
+- **21 tests** for the button, page cycle, settings record and commands. I
+  also broke the code on purpose three times; the tests caught each one.
+- The **website** was opened in a real browser (Firefox, without a screen)
+  with made-up tag data; I looked at every section and the contact pages. The
+  QR codes on the contact pages read back as tel:0912345678 and
+  tel:0987654321. I fixed a name clash that broke two page tiles and made the
+  small lines on the contact page bold so they stay readable on e-ink.
+- The firmware builds; about 9 KB of the chip's memory is still free.
+
+### Not done yet (needs the tag on the probe)
+
+- The probe did not answer today ("CMD_INFO failed"); it probably needs to be
+  unplugged and plugged in again, with the tag connected.
+- Then: run the new firmware from RAM first, install it in slot 2 (the old
+  one is saved as `backups/bank2-v1-2026-12-05.bin`), delete the three test
+  pages (slots 3, 5 and 7), set a password, and try the website on your phone.
+
+### Things to know
+
+- **Forgotten password:** only the debug probe can clear it. This also resets
+  the slideshow and elder settings (commands in TECHNICAL-NOTES section 18).
+- The very first password is sent only lightly scrambled. Set it at home, not
+  with strangers nearby.
+- The password is stored inside the tag's memory chip. Someone who takes the
+  tag apart and has a probe can still erase it. It stops random people nearby,
+  not a determined thief.
+- The website address is fixed in the firmware's QR code. To change it:
+  `tools/.venv/bin/python tools/make_qr.py --url <new address>`, rebuild.
+
+Technical details: `notes/TECHNICAL-NOTES.md` section 18.
+
+## Session 2, part 2 - 2026-12-06: the new firmware is on the tag
+
+After you replugged the probe, the tag answered again.
+
+**What I did, in order:**
+1. Ran the new firmware from working memory first (nothing written). It
+   started, slept normally and answered over Bluetooth with the new
+   information (battery, signal strength, temperature).
+2. Installed it permanently in firmware slot 2 and checked every written
+   part. The old firmware stays in slot 1 as a fallback, and the previous
+   slot-2 firmware is saved in `backups/bank2-v1-2026-12-05.bin`.
+3. Tested on the real tag over Bluetooth from this PC:
+   - password: set, kept after a restart, wrong password refused;
+   - without the password, changing pages, settings or drawing is refused;
+   - slideshow setting saved and kept after a restart;
+   - elder mode: only the contact page shows, the button stays on it, the
+     tag starts in it after a restart;
+   - status screen drawn on request.
+   Afterwards I put everything back: no password, slideshow off, elder mode
+   off, so you can set your own.
+4. Made a fresh full backup of the tag's memory
+   (`backups/tag1-2026-12-06-v2.bin`), then deleted my two test pages
+   (the checkerboard in slot 4 and "Xin chào!" in slot 8). Your own three
+   pages in slots 1-3 are untouched.
+
+**A problem found and fixed: the connection dropped while the tag drew its
+status screen.** The tag itself was fine; only the Bluetooth link was lost.
+- First suspect: the chip running out of "stack" (its scratch memory for
+  calculations). I measured it: 1,264 of 1,536 bytes used at most, so not the
+  cause.
+- Second suspect: time. I measured each step of drawing the screen with the
+  chip's own clock: waking the screen up takes 323 ms, drawing the status
+  text 135 ms, starting the refresh 28 ms. That is about half a second during
+  which the chip cannot answer the radio. A Linux PC gives up on a silent link
+  after 0.42 s. Picture pages need only about 0.35 s, which is why they
+  worked (just).
+- Fix: right after a phone connects, the tag now asks it to wait up to 4
+  seconds before giving up (a "connection parameter update"; the values also
+  follow Apple's rules for iPhones). Tested: status screen and picture changes
+  with constant status reads, no more drops. The new firmware with this fix is
+  the one installed.
+
+**Still to try (needs you and the real button):** hold the button for drawing
+mode and check that the QR code scans with your phone; try the website from
+your phone once GitHub Pages is on; set your own password there.
+
 ## Fixes and mistakes during parts 13-17 (all corrected)
 
 1. **Edit did not apply:** my first scripted change to the start-up code
@@ -845,50 +997,56 @@ there, then to try grey levels (as a setting in the code).
 
 ---
 
-## Where things stand (handover for the next session) - updated 2026-12-05
+## Where things stand (handover for the next session) - updated 2026-12-06
 
 **Project on GitHub:** https://github.com/anhtu0310/epaper_openhaystack
 (public, branch `main`). Phone page: https://anhtu0310.github.io/epaper_openhaystack/
 once GitHub Pages is switched on (Settings → Pages → branch `main`, folder
-`/docs`); not yet confirmed.
+`/docs`); not yet confirmed. The tag's QR code points there.
 
 **The tag (Type 4, A41 104x212 screen), what is in its flash:**
 
 | Address | What |
 |---|---|
 | 0x02000 | firmware slot 1: HMCLOCK v5 (fallback) |
-| 0x14000 | firmware slot 2: **our firmware** (52,176 bytes, checksum 0x4577704f) |
+| 0x14000 | firmware slot 2: our firmware **v2 "kc 2.0"** (57,272 bytes, checksum 0x6f4d6c1f), installed 2026-12-06 |
 | 0x38000 / 0x39000 | product header / board record `a41-b` (written by us) |
 | 0x41000 | Find My public key, `keychain1` (1 key) |
-| 0x42000-0x51FFF | 16 picture slots: 3 and 5 = test pattern, 7 = Vietnamese test |
+| 0x42000-0x51FFF | 16 picture slots: slots 1-3 hold your pages; the test pages were deleted |
+| 0x52000 | settings (v2): no password, slideshow off, elder mode off |
 
-Backups: `backups/tag1-type4-as-received.bin` (original) and
-`tag1-type4-with-record.bin` (the one `sflash.py write --backup` expects).
+Backups: `backups/tag1-type4-as-received.bin` (original),
+`tag1-type4-with-record.bin` (the one `sflash.py write --backup` expects),
+`bank2-v1-2026-12-05.bin` (the previous slot-2 firmware, for going back),
+`tag1-2026-12-06-v2.bin` (full copy after installing v2, before deleting the test pages).
 
-**Working and tested:** Find My beacon (packet bytes verified; Mac app shows
-the green dot), sleep, button (you confirmed it works), 16 picture pages,
-drawing mode, phone page (worked locally in Chrome), PC tools.
+**Working and tested on the tag (v1):** Find My beacon (Mac app shows the
+green dot), sleep, button, 16 picture pages, drawing mode, phone page, PC tools.
+
+**v2, tested on the tag over Bluetooth from the PC:** status screen, password,
+slideshow setting, elder mode, the new tag information. Not yet tried: the
+drawing-mode QR screen (needs a button hold), the website from a phone.
 
 **Waiting on you:**
-1. Find My location: iPhone settings, and what the Mac app shows on reload
+1. Hold the button: check the drawing-mode QR screen; set your password from
+   the website (once GitHub Pages is on).
+2. Find My location: iPhone settings, and what the Mac app shows on reload
    (Mail plug-in dot, errors). See part 17.
-2. Switch on GitHub Pages, then try the page on an iPhone with Bluefy.
-3. The tag on the debug probe for the grey-level work.
+3. Switch on GitHub Pages, then try the page on a phone (iPhone: Bluefy).
 4. Docker on this PC (`sudo apt install docker.io`) if we set up
    macless-haystack.
 5. Current measurement, when your meter is set up.
 
 **Next work, in order:**
-1. **Grey levels** (approved): 4 levels via a hand-made waveform, as a build
-   setting that is **off by default**; start with one test image on the
-   bench. See part 14.
-2. macless-haystack, if the Mac app cannot download reports.
-3. Battery: measure, then tune `FINDMY_ADV_MS`.
-4. Rotating keys.
-5. Not yet explicitly confirmed by you: a cold start (battery out and in)
-   shows the stored picture.
+1. Finish v2 checks with the real button and a phone (QR screen, 5 s elder
+   hold, return to page 1 after 2 min, website).
+2. Kept for later at your request: grey levels, battery display, phone-page
+   upgrades (delete/reorder pages, read pages back, choose the boot page).
+3. macless-haystack, if the Mac app cannot download reports.
+4. Battery: measure, then tune `FINDMY_ADV_MS`.
+5. Rotating keys.
 
-**How to resume (commands are in `notes/TECHNICAL-NOTES.md` section 17).**
+**How to resume:** commands in `notes/TECHNICAL-NOTES.md` sections 17 and 18.
 
 ---
 
@@ -922,6 +1080,12 @@ drawing mode, phone page (worked locally in Chrome), PC tools.
 | 2026-12-05 | No location after 1 h with an iPhone 7 next to the tag. Checked: the iOS 18.2 change (iPhones only accept "random static" addresses) does not affect us; our address is random static, and an iPhone 7 runs at most iOS 15. The tag side is proven (green dot). Remaining suspects: the iPhone's Find My settings, or the 2023 Mac app no longer downloading reports from Apple. Next test: macless-haystack on this PC with the same key file. |
 | 2026-12-05 | You are also testing an ESP32 OpenHaystack node. Its advertisement key (public part only) is saved as `keys/esp32/esp32.advkey` (not on GitHub); the private key you pasted was not stored. `beacon_log.py` now watches several devices and has a "device" column. 30 s test: both heard, all packets match their keys (keychain every 2.00 s; ESP32 heard 4 times, shortest gap 4 s, so it either sends less often or the PC missed some). |
 | 2026-12-05 | Wrote part 17 (Mac app, USB copy, questions, logger, ESP32, no location yet), the list of fixes and mistakes for parts 13-17, and a "where things stand" handover section. Added `tools/openocd/ocd.sh` (debug-probe helper with retries). |
+| 2026-12-06 | Session 2 start. You chose: owner password (challenge/answer), locked elder mode, slideshow menu off…7 days, status screen when empty and in the button cycle. Grey levels, battery display and page upgrades kept for later. |
+| 2026-12-06 | Firmware v2 written: status screen, drawing-mode QR code, password check, settings sector at 0x52000, slideshow, elder mode, 64-byte status report with battery and signal. PC tests: 21 keychain tests + 5 password tests pass; 3 planted bugs caught; screens previewed; QR decodes to the website. |
+| 2026-12-06 | Website rewritten: login, Tag info panel, Settings, elder/child contact pages with call-me QR codes. Checked in headless Firefox; fixed the hidden-row bug, a class-name clash and thin text on contact pages. |
+| 2026-12-06 | Probe on USB but not answering (CMD_INFO failed). v2 not yet on the tag. Old firmware saved as backups/bank2-v1-2026-12-05.bin. |
+| 2026-12-06 | Probe replugged. v2 run from RAM, then installed in slot 2 and verified. Password, settings, elder mode and refusal without the password tested on the tag over Bluetooth, then reset. |
+| 2026-12-06 | Found: the link dropped while drawing the status screen (~0.5 s busy vs Linux's 0.42 s limit; stack measured and ruled out). Fixed by asking for a 4 s timeout after connecting; reinstalled; tested. Full backup made; test pages (slots 4 and 8) deleted. |
 
 ---
 
@@ -999,3 +1163,23 @@ drawing mode, phone page (worked locally in Chrome), PC tools.
   exact version, instead of a copy of its files.
 - **RSSI**: "received signal strength", in dBm. Closer to 0 is stronger:
   about -40 is right next to the receiver, -90 is the edge of range.
+
+- **QR code**: the square barcode a phone camera reads. The tag's one holds the
+  website address; the contact pages' ones hold "call this number" links.
+- **Hash (SHA-256)**: a fingerprint of some data. The same input always gives
+  the same 32 bytes, and you cannot work backwards from them.
+- **HMAC**: a hash mixed with a secret key. Only someone who knows the key can
+  produce the right value.
+- **Challenge / answer (nonce)**: the tag shows a fresh random number (the
+  "nonce", used once); the phone answers with an HMAC of it made with the
+  password key. A listener learns nothing reusable, because the next
+  connection gets a different number.
+- **PBKDF2**: a deliberately slow way to turn a password into a key, so
+  guessing passwords takes much longer.
+- **Status screen**: the tag's own information page (battery, settings).
+- **Elder mode**: the tag shows only "I am lost, please call…" pages.
+- **Slideshow**: the tag changes picture by itself after a set time.
+- **Supervision timeout**: how long a Bluetooth device waits for the other side
+  before it declares the connection lost.
+- **Stack**: a small scratch area of the chip's memory used while functions
+  run. If it overflows, other data gets damaged.

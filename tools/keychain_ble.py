@@ -4,20 +4,30 @@
 The tag must be connectable: within 60 s of power-up, or in drawing mode
 (long press). Uses bleak:  tools/.venv/bin/python tools/keychain_ble.py ...
 
-  keychain_ble.py [--name Tag-XXXXXX] "step" ["step" ...]   (one connection)
+  keychain_ble.py [--name Tag-XXXXXX] [--password PW] "step" ["step" ...]
   steps: status | upload <slot> <image|test> | show <slot> | next |
-         delete <slot> | raw <command>
+         delete <slot> | statusscreen | slide <hours> | elder <0|1> <mask> |
+         setpw <new password, or - to remove> | raw <command>
   A connection ends the tag's connectable window: run every step in one call.
+  With --password the tool logs in (AUTH) before the first step; the
+  password can also come from the KC_PASSWORD environment variable.
 
 Same protocol as the phone page (docs/index.html):
   image   : epd_buf_size bytes to the image characteristic, 20 per write;
             native panel layout, row-major, MSB first, 1 = white
   command : "PAGE_SAVE(n)" etc. to the command characteristic
   status  : bytes 10-13 geometry, 20-25 keychain (slots, current, mask,
-            result, flags)
+            result, flags), 26-63 format 5 (battery, settings, RSSI, nonce);
+            see notes/TECHNICAL-NOTES.md section 18
+  password: key = PBKDF2-HMAC-SHA256(password, "epaper-keychain/v1", 100000)[:16]
+            AUTH(hex(HMAC-SHA256(key, "AUTH" + nonce)[:16]))
+            SETPW(hex(newkey XOR HMAC-SHA256(key, "WRAP" + nonce)[:16]))
 """
 import argparse
 import asyncio
+import hashlib
+import hmac
+import os
 import sys
 
 from bleak import BleakClient, BleakScanner
@@ -27,7 +37,21 @@ CMD_CHAR = "c0339b97-4239-4aea-a775-988f9c4d2548"
 STATUS_CHAR = "f2edaa0b-ce5d-4897-ab67-d6f7a3cc453a"
 IMG_CHAR = "855c0ea3-ae40-4bab-8a7a-52d86e9a5a2b"
 RESULTS = {0: "ok", 1: "bad slot", 2: "bad size", 3: "flash error", 4: "empty slot",
-           5: "no uploaded image", 6: "busy", 0xFE: "pending", 0xFF: "-"}
+           5: "no uploaded image", 6: "busy", 7: "password needed / wrong", 8: "bad argument",
+           0xFE: "pending", 0xFF: "-"}
+STATUS_PAGE = 0xFE
+SALT, ROUNDS = b"epaper-keychain/v1", 100000
+
+
+def password_key(pw):
+    """16-byte key from a password; all zero for "no password"."""
+    if not pw:
+        return bytes(16)
+    return hashlib.pbkdf2_hmac("sha256", pw.encode(), SALT, ROUNDS, 16)
+
+
+def mac(key, label, nonce):
+    return hmac.new(key, label + nonce, hashlib.sha256).digest()[:16]
 
 
 def decode(st):
@@ -40,6 +64,21 @@ def decode(st):
                  pages=[i for i in range(16) if mask >> i & 1],
                  result=RESULTS.get(st[24], hex(st[24])),
                  drawing_mode=bool(st[25] & 1), findmy=bool(st[25] & 2), image_shown=bool(st[25] & 4))
+        if st[21] == STATUS_PAGE:
+            d["current"] = "status screen"
+    if len(st) >= 64 and st[0] >= 5:
+        f = st[29]
+        d.update(battery_mv=int.from_bytes(st[26:28], "little"), battery_pct=st[28],
+                 password_set=bool(f & 1), logged_in=bool(f & 2), elder=bool(f & 4),
+                 slide_hours=int.from_bytes(st[30:32], "little"),
+                 elder_pages=[i for i in range(16) if int.from_bytes(st[32:34], "little") >> i & 1],
+                 rssi=None if st[34] == 0x7F else int.from_bytes(st[34:35], "little", signed=True),
+                 fw=f"{st[35] >> 4}.{st[35] & 15}", uptime_h=int.from_bytes(st[36:38], "little"),
+                 findmy_ms=int.from_bytes(st[38:40], "little"),
+                 sleeps=int.from_bytes(st[40:44], "little"),
+                 presses=(int.from_bytes(st[44:46], "little"), int.from_bytes(st[46:48], "little")),
+                 temp_c=None if st[14] == 0x80 else int.from_bytes(st[14:15], "little", signed=True))
+        d["_nonce"] = bytes(st[48:64])
     return d
 
 
@@ -100,12 +139,48 @@ async def wait_result(c, timeout=30):
     return st
 
 
-async def step(c, words):
+async def read_status(c):
+    return decode(await c.read_gatt_char(STATUS_CHAR))
+
+
+async def login(c, password):
+    st = await read_status(c)
+    if "_nonce" not in st:
+        sys.exit("this tag's firmware has no password support (status format < 5)")
+    if not st["password_set"]:
+        print("  (no password set on the tag; logged in already)")
+        return password_key("")
+    key = password_key(password)
+    await c.write_gatt_char(CMD_CHAR, f"AUTH({mac(key, b'AUTH', st['_nonce']).hex()})".encode(),
+                            response=True)
+    await asyncio.sleep(0.2)
+    st = await read_status(c)
+    if not st["logged_in"]:
+        sys.exit("wrong password")
+    print("  logged in")
+    return key
+
+
+async def step(c, words, ctx):
     """One step over an open connection. Returns the status after it."""
     cmd, args = words[0], words[1:]
     if cmd == "status":
-        return decode(await c.read_gatt_char(STATUS_CHAR))
-    if cmd == "upload":
+        return await read_status(c)
+    if cmd == "setpw":
+        st = await read_status(c)
+        new = password_key("" if args[0] == "-" else " ".join(args))
+        old = ctx["key"] if st["password_set"] else bytes(16)
+        wrapped = bytes(a ^ b for a, b in zip(new, mac(old, b"WRAP", st["_nonce"])))
+        await c.write_gatt_char(CMD_CHAR, f"SETPW({wrapped.hex()})".encode(), response=True)
+        ctx["key"] = new
+    elif cmd == "statusscreen":
+        await c.write_gatt_char(CMD_CHAR, b"SHOW_STATUS()", response=True)
+    elif cmd == "slide":
+        await c.write_gatt_char(CMD_CHAR, f"SLIDE({int(args[0])})".encode(), response=True)
+    elif cmd == "elder":
+        await c.write_gatt_char(CMD_CHAR, f"ELDER({int(args[0])},{int(args[1], 0)})".encode(),
+                                response=True)
+    elif cmd == "upload":
         st = decode(await c.read_gatt_char(STATUS_CHAR))
         slot, src = int(args[0]), args[1]
         w, h = st["width"], st["height"]
@@ -134,6 +209,8 @@ async def step(c, words):
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", help="device name (Tag-XXXXXX) or address (<key-0 address>)")
+    ap.add_argument("--password", default=os.environ.get("KC_PASSWORD", ""),
+                    help="owner password (or set KC_PASSWORD)")
     ap.add_argument("steps", nargs="+",
                     help='one or more steps, each quoted: "status" "upload 3 test" '
                          '"upload 4 photo.jpg" "show 3" "next" "delete 3" "raw PAGE_SHOW(1)"')
@@ -141,9 +218,12 @@ async def main():
 
     dev = await find(a.name)
     async with BleakClient(dev) as c:       # all steps on one connection
+        ctx = {"key": await login(c, a.password)}
         for st in a.steps:
             print(f"> {st}")
-            print("  ", await step(c, st.split()))
+            out = await step(c, st.split(), ctx)
+            out.pop("_nonce", None)
+            print("  ", out)
 
 
 if __name__ == "__main__":

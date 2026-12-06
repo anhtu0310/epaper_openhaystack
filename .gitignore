@@ -14,3 +14,10 @@ __pycache__/
 *.pyc
 # Beacon logs (contain the tag address)
 logs/
+# host test / preview binaries (built by make -C firmware/hema_epd_clock/test)
+firmware/hema_epd_clock/test/render
+firmware/hema_epd_clock/test/kc_preview
+firmware/hema_epd_clock/test/test_board
+firmware/hema_epd_clock/test/test_gfx
+firmware/hema_epd_clock/test/test_time
+firmware/hema_epd_clock/test/preview/

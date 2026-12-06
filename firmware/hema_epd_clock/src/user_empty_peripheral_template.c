@@ -25,6 +25,10 @@
 #include "app_suotar.h"              // suota_state, SUOTAR_START/SUOTAR_END
 #include "findmy.h"                   // Find My (OpenHaystack) beacon
 #include "keychain.h"                 // pages, button, keep-awake
+#include "kc_auth.h"                  // owner password
+#include "kc_screens.h"               // status and drawing-mode screens
+#include "co_math.h"                  // co_rand_word, for the password nonce
+#include "gapc_task.h"                // GAPC_GET_CON_RSSI
 #endif
 
 /* Scratch for a template restored from flash. Matches the parser's script
@@ -143,6 +147,16 @@ static volatile bool s_suota_bus_ok;
 
 static void epd_poll_cb(void);
 
+/* Keychain: the "drawing mode" screen was put up and nothing has been saved
+ * since (when drawing mode ends, the previous page comes back). */
+static bool s_draw_screen;
+/* Keychain: the script being rendered is the drawing-mode screen, so it gets
+ * the QR code on top. Cleared by any other script. */
+static bool s_qr_on;
+/* Keychain: this connection gave the right password (or none is set). */
+static bool s_authed;
+static uint8_t s_conidx;
+
 #if EPD_PARTIAL
 /* When the panel was last swept clean. Zero at boot, which is correct rather than
  * lucky: the first paint has no shadow to diff against and is full anyway. */
@@ -171,6 +185,10 @@ static void epd_persist_if_dirty(void)
 #if !defined(EPD_BATT_READ)
 #define EPD_BATT_READ 1
 #endif
+
+/* Last battery reading, for the keychain status screen and status report. */
+static uint8_t  s_batt_pct;
+static uint16_t s_batt_mv;
 
 #if EPD_BATT_READ
 static void sample_battery(void)
@@ -205,6 +223,8 @@ static void sample_battery(void)
     uint16_t mv = (uint16_t)((sample * 1800u) / 1023u);
 
     epd_cmd_set_batt(pct, mv);
+    s_batt_pct = pct;           /* keychain: status screen and status report */
+    s_batt_mv = mv;
 }
 #endif
 
@@ -233,6 +253,15 @@ static void epd_panel_release(void)
         kc_awake_release();
     }
 }
+
+#ifdef KC_TIMING
+#include "lld_evt.h"
+/* Temporary timing probe (625 us ticks), read over SWD. */
+volatile uint32_t kc_t[6];
+#define KC_T(i) (kc_t[i] = lld_evt_time_get())
+#else
+#define KC_T(i) ((void)0)
+#endif
 
 static void epd_begin_refresh(epd_queued_t what)
 {
@@ -286,7 +315,14 @@ static void epd_begin_refresh(epd_queued_t what)
             epd_panel_release();
             return;                   /* nothing configured yet */
         }
+        KC_T(3);
         epd_cmd_run();
+        KC_T(4);
+        /* Keychain: the drawing-mode screen gets the website's QR code on top
+         * (the drawing language has no bitmap command). */
+        if (s_qr_on) {
+            kc_draw_qr(KC_QR_X, KC_QR_Y, KC_QR_SCALE);
+        }
     }
 
 #if EPD_PARTIAL
@@ -304,6 +340,7 @@ static void epd_begin_refresh(epd_queued_t what)
 #endif
 
     epd_paint_t painted = epd_display_start(epd_framebuffer);
+    KC_T(5);
 
 #if EPD_PARTIAL
     if (painted == EPD_PAINT_FULL) {
@@ -562,6 +599,13 @@ static void epd_suota_end(void)
 void on_suotar_status_change(const uint8_t suotar_event)
 {
     if (suotar_event == SUOTAR_START) {
+        /* Keychain: a firmware update needs the owner password too. The SDK
+         * offers no way to refuse here, so hang up before any block is
+         * written. */
+        if (!s_authed) {
+            app_easy_gap_disconnect(s_conidx);
+            return;
+        }
         epd_suota_begin();
     } else {
         epd_suota_end();
@@ -776,35 +820,144 @@ void user_on_get_dev_name(struct app_device_name *device_name)
     memcpy(device_name->name, s_dev_name, USER_DEVICE_NAME_LEN);
 }
 
-/* ==== Keychain: pages, button, drawing mode ================================
+/* ==== Keychain: pages, button, drawing mode, settings ======================
  *
- * Page operations touch the flash, which shares its bus with the panel, so
- * they never run inside a BLE callback or during a refresh: kc_queue() stores
- * one and kc_op_cb() runs it once the panel is idle. */
-typedef enum { KC_OP_NONE = 0, KC_OP_SHOW, KC_OP_NEXT, KC_OP_SAVE, KC_OP_DEL } kc_op_t;
+ * Page and settings operations touch the flash, which shares its bus with the
+ * panel, so they never run inside a BLE callback or during a refresh:
+ * kc_queue() stores one and kc_op_cb() runs it once the panel is idle.
+ *
+ * What is on the glass is s_current: a page slot, KC_STATUS_PAGE (the status
+ * screen), or KC_NO_PAGE at boot. Which pages the button and the slideshow go
+ * through depends on the mode:
+ *   normal  the pages NOT marked as contact pages, then the status screen;
+ *   elder   only the contact pages (settings.elder_mask); no status stop.
+ * See notes/TECHNICAL-NOTES.md section 18. */
+#define KC_FW_VERSION   "kc 2.0 " __DATE__
+#define KC_FW_VERSION_BYTE 0x20u        /* 2.0, in the status report */
+#define KC_HOUR_TICKS   360000u         /* 1 h in 10 ms timer units  */
 
-static uint8_t   s_current = KC_NO_PAGE;    /* page on the glass, if any      */
-static uint8_t   s_kc_result = KC_NONE;     /* last page operation (status)   */
-static bool      s_draw_mode;               /* long press: connectable        */
-static bool      s_draw_screen;             /* "drawing mode" text is showing */
+typedef enum { KC_OP_NONE = 0, KC_OP_SHOW, KC_OP_NEXT, KC_OP_SAVE, KC_OP_DEL,
+               KC_OP_SETTINGS } kc_op_t;
+
+static uint8_t   s_current = KC_NO_PAGE;    /* what is on the glass            */
+static uint8_t   s_kc_result = KC_NONE;     /* last page operation (status)    */
+static bool      s_draw_mode;               /* long press: connectable         */
 static bool      s_connected;
 static kc_op_t   s_op;
 static uint8_t   s_op_slot;
 static timer_hnd s_op_timer = EASY_TIMER_INVALID_TIMER;
 
-/* Put page s_current on the glass, or the placeholder face if there is none. */
+static kc_settings_t s_set;                 /* copy of the settings sector     */
+static uint8_t   s_nonce[KC_NONCE_LEN];     /* password challenge              */
+static uint8_t   s_auth_fails;
+static int8_t    s_rssi = 0x7F;             /* phone as heard by the tag; 0x7F unknown */
+static bool      s_rssi_asked;
+static uint16_t  s_uptime_h;                /* hours since power-up            */
+static uint16_t  s_slide_age_h;             /* hours since the last page change */
+static uint8_t   s_status_age_h;            /* hours since the status screen was drawn */
+static timer_hnd s_home_timer = EASY_TIMER_INVALID_TIMER;   /* elder: back to page 1 */
+
+static uint16_t kc_active_mask(void)
+{
+    return s_set.elder ? (uint16_t)(kc_page_mask() & s_set.elder_mask)
+                       : (uint16_t)(kc_page_mask() & ~s_set.elder_mask);
+}
+
+static bool kc_with_status(void)
+{
+    return !s_set.elder;
+}
+
+static void kc_new_nonce(void)
+{
+    for (uint8_t i = 0; i < KC_NONCE_LEN; i += 4u) {
+        uint32_t r = co_rand_word();
+        memcpy(&s_nonce[i], &r, 4);
+    }
+}
+
+static uint8_t kc_count(uint16_t m)
+{
+    uint8_t n = 0;
+    for (; m; m &= (uint16_t)(m - 1u)) {
+        n++;
+    }
+    return n;
+}
+
+/* The status screen: built as a script from live values and rendered. */
+static void kc_show_status(void)
+{
+    static char buf[512];
+    kc_status_info_t info;
+    uint16_t len;
+
+    KC_T(0);
+#if EPD_BATT_READ
+    sample_battery();           /* fresh reading, panel still off */
+#endif
+    KC_T(1);
+    info.mv = s_batt_mv;
+    info.pct = s_batt_pct;
+#if EPD_TEMP_READ
+    info.temp = epd_temp_c;
+    info.temp_ok = (uint8_t)epd_temp_c != 0x80u;
+#else
+    info.temp = 0;
+    info.temp_ok = false;
+#endif
+    info.findmy_ok = findmy_status() == FINDMY_OK;
+    info.adv_ms = FINDMY_ADV_MS;
+    if (!s_dev_name_ready) {
+        user_dev_name_init();
+    }
+    info.name = s_dev_name;
+    info.pages = kc_count(kc_page_mask());
+    info.slots = KC_PAGE_SLOTS;
+    info.slide_h = s_set.slide_hours;
+    info.elder = s_set.elder != 0u;
+    info.pw_set = s_set.pw_set != 0u;
+    info.uptime_h = s_uptime_h;
+    info.long_ms = s_set.elder ? KC_ELDER_LONG_MS : KC_LONG_PRESS_MS;
+    info.ver = KC_FW_VERSION;
+
+    len = kc_status_script(buf, sizeof(buf), &info, epd_height, epd_width);
+    KC_T(2);
+    s_current = KC_STATUS_PAGE;
+    s_status_age_h = 0;
+    s_image_mode = false;
+    s_qr_on = false;
+    if (len) {
+        epd_cmd_load_script(buf, len);
+    } else {
+        epd_cmd_load_default();
+    }
+    epd_render_now();
+}
+
+/* Put s_current on the glass: a page, or the status screen. */
 static void kc_show_current(void)
 {
-    if (s_current != KC_NO_PAGE && kc_page_load(s_current, epd_framebuffer) == KC_OK) {
+    if (s_current < KC_PAGE_SLOTS && kc_page_load(s_current, epd_framebuffer) == KC_OK) {
         s_image_mode = true;
         epd_begin_refresh(EPD_Q_FRAMEBUFFER);
         return;
     }
-    s_current = KC_NO_PAGE;
-    s_image_mode = false;
-    epd_cmd_load_default();
-    epd_render_now();
+    kc_show_status();
 }
+
+/* Elder mode or the page set changed: make sure the glass shows something
+ * that belongs to the current mode. */
+static void kc_show_first(void)
+{
+    s_current = kc_cycle_next(kc_active_mask(), KC_NO_PAGE, kc_with_status());
+    if (s_current == KC_NO_PAGE) {
+        s_current = KC_STATUS_PAGE;     /* elder mode with no contact pages yet */
+    }
+    kc_show_current();
+}
+
+static void kc_show_draw_screen(void);
 
 static void kc_op_cb(void)
 {
@@ -829,7 +982,11 @@ static void kc_op_cb(void)
 
     switch (op) {
     case KC_OP_SHOW:
-        if (slot >= KC_PAGE_SLOTS) {
+        if (slot == KC_STATUS_PAGE) {
+            s_draw_screen = false;
+            s_current = KC_STATUS_PAGE;
+            kc_show_current();
+        } else if (slot >= KC_PAGE_SLOTS) {
             r = KC_ERR_SLOT;
         } else if (!(kc_page_mask() & (1u << slot))) {
             r = KC_ERR_EMPTY;
@@ -840,11 +997,13 @@ static void kc_op_cb(void)
         }
         break;
     case KC_OP_NEXT:
-        slot = kc_next_page(kc_page_mask(), s_current);
+        slot = kc_cycle_next(kc_active_mask(), s_current, kc_with_status());
         if (slot == KC_NO_PAGE) {
             r = KC_ERR_EMPTY;
-        } else if (slot != s_current || !s_image_mode) {
+        } else if (slot != s_current || (!s_image_mode && slot != KC_STATUS_PAGE)
+                   || s_draw_screen) {
             s_current = slot;
+            s_draw_screen = false;
             kc_show_current();
         }
         break;
@@ -864,6 +1023,21 @@ static void kc_op_cb(void)
         r = kc_page_delete(slot);
         if (slot == s_current) {
             s_current = KC_NO_PAGE;     /* the glass keeps it until the next show */
+        }
+        break;
+    case KC_OP_SETTINGS:
+        r = kc_settings_save(&s_set);
+        kc_button_set_long_ms(s_set.elder ? KC_ELDER_LONG_MS : KC_LONG_PRESS_MS);
+        s_slide_age_h = 0;
+        /* slot: 0 = nothing to redraw, 1 = mode changed (show the right page
+         * set, unless the phone is drawing), 2 = password changed (redraw the
+         * screen that mentions it). */
+        if (slot == 1u && !s_draw_screen) {
+            kc_show_first();
+        } else if (slot == 2u && s_draw_screen) {
+            kc_show_draw_screen();
+        } else if (slot == 2u && s_current == KC_STATUS_PAGE) {
+            kc_show_status();
         }
         break;
     default:
@@ -888,68 +1062,127 @@ static void kc_queue(kc_op_t op, uint8_t slot)
     }
 }
 
-/* "PAGE_SAVE(n)", "PAGE_SHOW(n)", "PAGE_DEL(n)", "PAGE_NEXT()", one per write.
- * Returns false for anything else, which then goes to the script parser. */
-static bool kc_try_command(const uint8_t *v, uint16_t n)
-{
-    static const struct { const char *name; kc_op_t op; } cmds[] = {
-        { "PAGE_SAVE(", KC_OP_SAVE }, { "PAGE_SHOW(", KC_OP_SHOW },
-        { "PAGE_DEL(",  KC_OP_DEL  }, { "PAGE_NEXT(", KC_OP_NEXT },
-    };
-    for (uint8_t c = 0; c < sizeof(cmds) / sizeof(cmds[0]); c++) {
-        uint16_t k = (uint16_t)strlen(cmds[c].name);
-        uint16_t slot = 0;
-        bool digits = false;
+/* ---- password ------------------------------------------------------------- */
 
-        if (n < k || memcmp(v, cmds[c].name, k) != 0) {
-            continue;
-        }
-        for (uint16_t i = k; i < n && v[i] >= '0' && v[i] <= '9'; i++) {
-            slot = (uint16_t)(slot * 10u + (v[i] - '0'));
-            digits = true;
-            if (slot > 255u) {
-                slot = 255u;
-            }
-        }
-        if (!digits && cmds[c].op != KC_OP_NEXT) {
-            s_kc_result = KC_ERR_SLOT;
-            return true;
-        }
-        kc_queue(cmds[c].op, (uint8_t)slot);
-        return true;
-    }
-    return false;
+static const uint8_t *kc_current_key(void)
+{
+    static const uint8_t zero[KC_KEY_LEN];
+    return s_set.pw_set ? s_set.key : zero;
 }
 
-/* The drawing-mode screen: what to do, and which name to look for. */
+static void kc_auth(const uint8_t answer[KC_KEY_LEN])
+{
+    uint8_t want[KC_KEY_LEN];
+
+    kc_auth_mac(kc_current_key(), "AUTH", s_nonce, want);
+    kc_new_nonce();                     /* each challenge answers once */
+    if (kc_auth_equal(want, answer, KC_KEY_LEN)) {
+        s_authed = true;
+        s_auth_fails = 0;
+        s_kc_result = KC_OK;
+        return;
+    }
+    s_kc_result = KC_ERR_AUTH;
+    if (++s_auth_fails >= KC_AUTH_TRIES && s_connected) {
+        app_easy_gap_disconnect(s_conidx);  /* slow down guessing */
+    }
+}
+
+static void kc_set_password(const uint8_t wrapped[KC_KEY_LEN])
+{
+    uint8_t wrap[KC_KEY_LEN], acc = 0;
+
+    kc_auth_mac(kc_current_key(), "WRAP", s_nonce, wrap);
+    kc_new_nonce();
+    for (uint8_t i = 0; i < KC_KEY_LEN; i++) {
+        s_set.key[i] = (uint8_t)(wrapped[i] ^ wrap[i]);
+        acc |= s_set.key[i];
+    }
+    s_set.pw_set = acc ? 1u : 0u;       /* all zero = no password */
+    kc_queue(KC_OP_SETTINGS, 2);
+}
+
+/* A keychain command (see keychain.h). Returns false for anything else, which
+ * then goes to the script parser. */
+static bool kc_try_command(const uint8_t *v, uint16_t n)
+{
+    kc_cmd_t c;
+    kc_cmd_id_t id = kc_parse_cmd(v, n, &c);
+
+    if (id == KC_CMD_NONE) {
+        return false;
+    }
+    if (id == KC_CMD_AUTH) {
+        kc_auth(c.hex);
+        return true;
+    }
+    if (!s_authed) {
+        s_kc_result = KC_ERR_AUTH;
+        return true;
+    }
+    switch (id) {
+    case KC_CMD_SAVE:
+    case KC_CMD_SHOW:
+    case KC_CMD_DEL:
+        if (c.arg[0] >= KC_PAGE_SLOTS) {
+            s_kc_result = KC_ERR_SLOT;
+        } else {
+            kc_queue(id == KC_CMD_SAVE ? KC_OP_SAVE : id == KC_CMD_SHOW ? KC_OP_SHOW : KC_OP_DEL,
+                     (uint8_t)c.arg[0]);
+        }
+        break;
+    case KC_CMD_NEXT:
+        kc_queue(KC_OP_NEXT, 0);
+        break;
+    case KC_CMD_STATUS:
+        kc_queue(KC_OP_SHOW, KC_STATUS_PAGE);
+        break;
+    case KC_CMD_SETPW:
+        kc_set_password(c.hex);
+        break;
+    case KC_CMD_SLIDE:
+        if (c.arg[0] > KC_SLIDE_MAX_H) {
+            s_kc_result = KC_ERR_ARG;
+        } else {
+            s_set.slide_hours = (uint16_t)c.arg[0];
+            kc_queue(KC_OP_SETTINGS, 0);
+        }
+        break;
+    case KC_CMD_ELDER:
+        if (c.arg[0] > 1u || c.arg[1] > 0xFFFFu) {
+            s_kc_result = KC_ERR_ARG;
+        } else {
+            s_set.elder = (uint8_t)c.arg[0];
+            s_set.elder_mask = (uint16_t)c.arg[1];
+            kc_queue(KC_OP_SETTINGS, 1);
+        }
+        break;
+    default:
+        s_kc_result = KC_ERR_ARG;
+        break;
+    }
+    return true;
+}
+
+/* ---- drawing mode ---------------------------------------------------------- */
+
 static void kc_show_draw_screen(void)
 {
-    static char buf[200];
-    char num[6];
-    uint16_t len = 0, cx = (uint16_t)(epd_height / 2u);
-    const char *parts[] = {
-        "ROTATE(270)\nCLEAR(1)\nTEXT(", num, ",14,'DRAWING MODE',scale=2,align=1)\n",
-        "TEXT(", num, ",48,'connect your phone to',align=1)\n",
-        "TEXT(", num, ",66,'", s_dev_name, "',scale=2,align=1)\n",
-    };
-    uint8_t d = 0;
+    static char buf[320];
+    uint16_t len;
 
-    /* decimal cx */
-    {
-        char t[6]; uint8_t k = 0;
-        uint16_t v = cx;
-        do { t[k++] = (char)('0' + v % 10u); v /= 10u; } while (v && k < sizeof(t));
-        while (k) { num[d++] = t[--k]; }
-        num[d] = '\0';
+    if (!s_dev_name_ready) {
+        user_dev_name_init();
     }
-    for (uint8_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
-        for (const char *p = parts[i]; *p && len < sizeof(buf) - 1u; p++) {
-            buf[len++] = *p;
-        }
+    len = kc_draw_script(buf, sizeof(buf), s_dev_name, s_set.pw_set != 0u,
+                         KC_DRAW_SECS, epd_height, epd_width);
+    if (len == 0) {
+        return;
     }
     epd_cmd_load_script(buf, len);
     s_image_mode = false;
     s_draw_screen = true;
+    s_qr_on = true;
     epd_render_now();
 }
 
@@ -981,12 +1214,11 @@ static void kc_draw_ended(void)
         return;
     }
     s_draw_screen = false;
-    if (s_current != KC_NO_PAGE) {
+    if (s_current < KC_PAGE_SLOTS || s_current == KC_STATUS_PAGE) {
         kc_queue(KC_OP_SHOW, s_current);    /* flash read: deferred */
     } else {
-        s_image_mode = false;               /* no page: the placeholder face */
-        epd_cmd_load_default();
-        epd_render_now();
+        s_current = KC_NO_PAGE;             /* first page, or the status screen */
+        kc_queue(KC_OP_NEXT, 0);
     }
 }
 
@@ -1002,12 +1234,67 @@ static void kc_draw_exit(void)
     kc_draw_ended();
 }
 
+/* ---- elder mode: back to contact page 1 after a while ------------------------ */
+
+static void kc_home_cb(void)
+{
+    uint8_t first = kc_cycle_next(kc_active_mask(), KC_NO_PAGE, false);
+
+    s_home_timer = EASY_TIMER_INVALID_TIMER;
+    if (s_set.elder && !s_draw_mode && first != KC_NO_PAGE && first != s_current) {
+        kc_queue(KC_OP_SHOW, first);
+    }
+}
+
+static void kc_home_arm(void)
+{
+    if (s_home_timer != EASY_TIMER_INVALID_TIMER) {
+        app_easy_timer_cancel(s_home_timer);
+    }
+    s_home_timer = app_easy_timer(KC_ELDER_HOME_SECS * 100u, kc_home_cb);
+}
+
+/* ---- the hourly tick: uptime, slideshow, daily status refresh --------------- */
+
+static void kc_hour_cb(void)
+{
+    app_easy_timer(KC_HOUR_TICKS, kc_hour_cb);
+    s_uptime_h++;
+    if (s_slide_age_h < 0xFFFFu) {
+        s_slide_age_h++;
+    }
+    if (s_status_age_h < 0xFFu) {
+        s_status_age_h++;
+    }
+    if (s_draw_mode || s_connected) {
+        return;                         /* never change the screen under the phone */
+    }
+    if (s_set.slide_hours && s_slide_age_h >= s_set.slide_hours) {
+        s_slide_age_h = 0;
+        /* Pictures only: the status screen is not a slide. */
+        uint8_t next = kc_cycle_next(kc_active_mask(), s_current, false);
+        if (next != KC_NO_PAGE && next != s_current) {
+            kc_queue(KC_OP_SHOW, next);
+            return;
+        }
+    }
+    if (s_current == KC_STATUS_PAGE && s_status_age_h >= 24u) {
+        kc_queue(KC_OP_SHOW, KC_STATUS_PAGE);   /* fresh battery reading */
+    }
+}
+
+/* ---- button ---------------------------------------------------------------- */
+
 static void kc_on_short_press(void)
 {
     if (s_draw_mode && !s_connected) {
         kc_draw_exit();
-    } else {
-        kc_queue(KC_OP_NEXT, 0);
+        return;
+    }
+    s_slide_age_h = 0;                  /* a manual change restarts the slideshow wait */
+    kc_queue(KC_OP_NEXT, 0);
+    if (s_set.elder) {
+        kc_home_arm();
     }
 }
 
@@ -1026,45 +1313,34 @@ void user_on_set_dev_config_complete(void)
 {
     default_app_on_set_dev_config_complete();
 
-    /* Boot-time face. This hook, not an app-init one: a timer armed during app
-     * init never fires (see user_on_connection), whereas by the time the stack
-     * has finished GAPM_SET_DEV_CONFIG the kernel timers work. It is also the
-     * earliest point where a tag with no host in range can be made useful.
+    /* Keychain boot: settings, then the first page of the current mode, or the
+     * status screen if there is none. (The ESL-213 stored-script restore is
+     * gone: in the keychain a script face is never what is shown at boot, and
+     * its 3 KB buffer is better spent on the features above.)
      *
-     * Only seed when nothing is stored, so this stays a *default*: it must not
-     * clobber a face a client pushed. Rendering here costs a ~2 s full refresh
-     * before advertising is up, which is the same cost the old boot test
-     * pattern had - only now it puts a clock on the panel instead of a grid. */
-    if (epd_cmd_script_len() == 0) {
-        static char restored[EPD_RESTORE_MAX];
-        uint16_t restored_len = 0;
-
-        /* Prefer a template a client saved earlier; the built-in face is only
-         * the fallback for a tag that has never been configured (or whose
-         * stored copy failed its CRC). */
-        if (epd_store_load(restored, sizeof(restored), &restored_len)
-                == EPD_STORE_OK) {
-            epd_cmd_load_script(restored, restored_len);
-        } else {
-            epd_cmd_load_default();
-        }
-    }
-
-    /* Keychain: a stored page wins over the script face. */
+     * This hook, not an app-init one: a timer armed during app init never
+     * fires (see user_on_connection), whereas by now the kernel timers work. */
+    kc_settings_load(&s_set);
+    kc_new_nonce();
+    kc_button_set_long_ms(s_set.elder ? KC_ELDER_LONG_MS : KC_LONG_PRESS_MS);
     kc_button_init(kc_on_short_press, kc_on_long_press);
     kc_pages_scan();
-    s_current = kc_next_page(kc_page_mask(), KC_NO_PAGE);
-    if (s_current != KC_NO_PAGE
-            && kc_page_load(s_current, epd_framebuffer) == KC_OK) {
-        s_image_mode = true;
-        epd_begin_refresh(EPD_Q_FRAMEBUFFER);
-        return;
-    }
-    s_current = KC_NO_PAGE;
+    app_easy_timer(KC_HOUR_TICKS, kc_hour_cb);
 #if EPD_CLOCK
     epd_time_init(epd_on_second);
 #endif
-    epd_render_now();
+    kc_show_first();
+}
+
+/* Ask the phone for the connection parameters in user_config.h (above all a
+ * 4 s supervision timeout), a moment after connecting so service discovery
+ * is not disturbed. Without it a Linux PC drops the link whenever a screen
+ * refresh keeps the CPU busy for more than 420 ms. */
+static void kc_param_update_cb(void)
+{
+    if (s_connected) {
+        app_easy_gap_param_update_start(s_conidx);
+    }
 }
 
 void user_on_connection(uint8_t connection_idx, struct gapc_connection_req_ind const *param)
@@ -1087,6 +1363,16 @@ void user_on_connection(uint8_t connection_idx, struct gapc_connection_req_ind c
 #endif
 
     s_connected = true;
+    /* Keychain password: a fresh challenge for every connection. With no
+     * password set, everyone who can connect (button held, or the first
+     * minute after power-up) may draw. */
+    s_conidx = connection_idx;
+    s_authed = (s_set.pw_set == 0u);
+    s_auth_fails = 0;
+    s_rssi = 0x7F;
+    s_rssi_asked = false;
+    kc_new_nonce();
+    app_easy_timer(100, kc_param_update_cb);        /* 1 s */
 #if FINDMY_ENABLE
     /* Someone connected during setup: when they leave, become a beacon. */
     if (s_setup_timer != EASY_TIMER_INVALID_TIMER) {
@@ -1121,6 +1407,7 @@ void user_on_disconnect( struct gapc_disconnect_ind const *param )
     s_img_write_offset = 0;
 
     s_connected = false;
+    s_authed = false;
     kc_draw_ended();
 
 #if (BLE_SUOTA_RECEIVER)
@@ -1152,6 +1439,12 @@ static void handle_cmd_write(struct custs1_val_write_ind const *msg)
     if (kc_try_command(msg->value, msg->length)) {
         return;
     }
+    /* Drawing scripts need the password too. */
+    if (!s_authed) {
+        s_kc_result = KC_ERR_AUTH;
+        return;
+    }
+    s_qr_on = false;
 
     /* Any command byte hands the panel back to the template - including a bare
      * TIME(), which is not much of a drawing command but does imply the host
@@ -1176,6 +1469,11 @@ static void handle_img_write(struct custs1_val_write_ind const *msg)
 {
     uint32_t remaining = epd_buf_size - s_img_write_offset;
     uint32_t n = (msg->length < remaining) ? msg->length : remaining;
+
+    if (!s_authed) {                    /* keychain: password first */
+        s_kc_result = KC_ERR_AUTH;
+        return;
+    }
 
     for (uint32_t i = 0; i < n; i++) {
         epd_framebuffer[s_img_write_offset + i] = msg->value[i];
@@ -1247,6 +1545,47 @@ static void handle_status_read(struct custs1_value_req_ind const *msg,
         rsp->value[25] = (uint8_t)((s_draw_mode ? 0x01u : 0u)
                                  | (findmy_status() == FINDMY_OK ? 0x02u : 0u)
                                  | (s_image_mode ? 0x04u : 0u));
+        /* Keychain format 5 (bytes 26-63): see notes/TECHNICAL-NOTES.md
+         * section 18. A battery reading is taken here when the panel is idle
+         * (during a refresh the cell sags and the number would mislead). */
+#if EPD_BATT_READ
+        if (!s_refreshing && !s_panel_held) {
+            sample_battery();
+        }
+#endif
+        rsp->value[26] = (uint8_t)s_batt_mv;
+        rsp->value[27] = (uint8_t)(s_batt_mv >> 8);
+        rsp->value[28] = s_batt_pct;
+        rsp->value[29] = (uint8_t)((s_set.pw_set ? 0x01u : 0u) | (s_authed ? 0x02u : 0u)
+                                 | (s_set.elder ? 0x04u : 0u)
+                                 | (s_current == KC_STATUS_PAGE ? 0x08u : 0u)
+                                 | (s_set.slide_hours ? 0x10u : 0u));
+        rsp->value[30] = (uint8_t)s_set.slide_hours;
+        rsp->value[31] = (uint8_t)(s_set.slide_hours >> 8);
+        rsp->value[32] = (uint8_t)s_set.elder_mask;
+        rsp->value[33] = (uint8_t)(s_set.elder_mask >> 8);
+        rsp->value[34] = (uint8_t)s_rssi;
+        rsp->value[35] = KC_FW_VERSION_BYTE;
+        rsp->value[36] = (uint8_t)s_uptime_h;
+        rsp->value[37] = (uint8_t)(s_uptime_h >> 8);
+        rsp->value[38] = (uint8_t)FINDMY_ADV_MS;
+        rsp->value[39] = (uint8_t)(FINDMY_ADV_MS >> 8);
+        memcpy(&rsp->value[40], (const void *)&kc_diag.sleeps, 4);
+        memcpy(&rsp->value[44], (const void *)&kc_diag.presses_short, 2);
+        memcpy(&rsp->value[46], (const void *)&kc_diag.presses_long, 2);
+        memcpy(&rsp->value[48], s_nonce, KC_NONCE_LEN);
+
+        /* Ask the radio how strong the phone's signal is; the answer
+         * (GAPC_CON_RSSI_IND) lands in the next report. One request at a
+         * time, and only on a live link. */
+        if (s_connected && !s_rssi_asked) {
+            struct gapc_get_info_cmd *q = KE_MSG_ALLOC(GAPC_GET_INFO_CMD,
+                                                       KE_BUILD_ID(TASK_GAPC, s_conidx),
+                                                       TASK_APP, gapc_get_info_cmd);
+            q->operation = GAPC_GET_CON_RSSI;
+            KE_MSG_SEND(q);
+            s_rssi_asked = true;
+        }
     } else {
         /* Nothing else is marked PERM(RI), so this is unreachable short of a
          * database change - answer honestly rather than returning stale
@@ -1294,6 +1633,17 @@ void user_catch_rest_hndl(ke_msg_id_t const msgid,
                     break;
             }
         } break;
+
+        case GAPC_CON_RSSI_IND:
+            s_rssi = (int8_t)((struct gapc_con_rssi_ind const *)param)->rssi;
+            s_rssi_asked = false;
+            break;
+
+        case GAPC_CMP_EVT:
+            if (((struct gapc_cmp_evt const *)param)->operation == GAPC_GET_CON_RSSI) {
+                s_rssi_asked = false;
+            }
+            break;
 
         case CUSTS1_VALUE_REQ_IND:
         {

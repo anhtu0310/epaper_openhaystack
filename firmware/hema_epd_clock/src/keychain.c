@@ -48,10 +48,137 @@ uint8_t kc_next_page(uint16_t mask, uint8_t from)
     return KC_NO_PAGE;
 }
 
-void kc_btn_press(kc_btn_t *b)
+uint8_t kc_cycle_next(uint16_t mask, uint8_t from, bool with_status)
+{
+    uint8_t first = kc_next_page(mask, KC_NO_PAGE);
+    uint8_t fallback = with_status ? KC_STATUS_PAGE : KC_NO_PAGE;
+
+    if (from >= KC_PAGE_SLOTS) {            /* start, or the status screen */
+        return first != KC_NO_PAGE ? first : fallback;
+    }
+    for (uint8_t s = (uint8_t)(from + 1u); s < KC_PAGE_SLOTS; s++) {
+        if (mask & (1u << s)) {
+            return s;
+        }
+    }
+    /* Past the last page: the status screen, or round to the first page. */
+    return with_status ? KC_STATUS_PAGE : first;
+}
+
+/* ---- settings record ---------------------------------------------------- */
+
+void kc_settings_defaults(kc_settings_t *s)
+{
+    memset(s, 0, sizeof(*s));
+}
+
+void kc_settings_encode(const kc_settings_t *s, uint8_t out[KC_SETTINGS_LEN])
+{
+    uint32_t crc;
+
+    memcpy(out, "KS01", 4);
+    put16(&out[4], s->slide_hours);
+    out[6] = s->elder ? 1u : 0u;
+    out[7] = s->pw_set ? 1u : 0u;
+    put16(&out[8], s->elder_mask);
+    put16(&out[10], 0xFFFFu);
+    memcpy(&out[12], s->key, 16);
+    crc = findmy_crc32(0, out, 28);
+    put16(&out[28], (uint16_t)crc);
+    put16(&out[30], (uint16_t)(crc >> 16));
+}
+
+bool kc_settings_decode(const uint8_t in[KC_SETTINGS_LEN], kc_settings_t *s)
+{
+    uint32_t crc = (uint32_t)get16(&in[28]) | ((uint32_t)get16(&in[30]) << 16);
+
+    kc_settings_defaults(s);
+    if (memcmp(in, "KS01", 4) != 0 || findmy_crc32(0, in, 28) != crc
+            || in[6] > 1u || in[7] > 1u) {
+        return false;
+    }
+    s->slide_hours = get16(&in[4]);
+    if (s->slide_hours > KC_SLIDE_MAX_H) {
+        s->slide_hours = 0;
+    }
+    s->elder = in[6];
+    s->pw_set = in[7];
+    s->elder_mask = get16(&in[8]);
+    memcpy(s->key, &in[12], 16);
+    return true;
+}
+
+/* ---- command parser ----------------------------------------------------- */
+
+static int8_t hexval(uint8_t ch)
+{
+    if (ch >= '0' && ch <= '9') return (int8_t)(ch - '0');
+    if (ch >= 'a' && ch <= 'f') return (int8_t)(ch - 'a' + 10);
+    if (ch >= 'A' && ch <= 'F') return (int8_t)(ch - 'A' + 10);
+    return -1;
+}
+
+kc_cmd_id_t kc_parse_cmd(const uint8_t *v, uint16_t n, kc_cmd_t *c)
+{
+    /* nargs: number of decimal arguments needed; 0xFF = one 32-digit hex
+     * argument; 0xFE = optional decimal (PAGE_NEXT, SHOW_STATUS ignore it). */
+    static const struct { const char *name; kc_cmd_id_t id; uint8_t nargs; } cmds[] = {
+        { "PAGE_SAVE(", KC_CMD_SAVE, 1 },     { "PAGE_SHOW(", KC_CMD_SHOW, 1 },
+        { "PAGE_DEL(", KC_CMD_DEL, 1 },       { "PAGE_NEXT(", KC_CMD_NEXT, 0xFE },
+        { "SHOW_STATUS(", KC_CMD_STATUS, 0xFE }, { "AUTH(", KC_CMD_AUTH, 0xFF },
+        { "SETPW(", KC_CMD_SETPW, 0xFF },     { "SLIDE(", KC_CMD_SLIDE, 1 },
+        { "ELDER(", KC_CMD_ELDER, 2 },
+    };
+
+    memset(c, 0, sizeof(*c));
+    for (uint8_t k = 0; k < sizeof(cmds) / sizeof(cmds[0]); k++) {
+        uint16_t len = (uint16_t)strlen(cmds[k].name), i = len;
+        uint8_t got = 0;
+
+        if (n < len || memcmp(v, cmds[k].name, len) != 0) {
+            continue;
+        }
+        c->id = KC_CMD_BAD;
+        if (cmds[k].nargs == 0xFFu) {
+            for (uint8_t j = 0; j < 32u; j++, i++) {
+                int8_t hi;
+                if (i >= n || (hi = hexval(v[i])) < 0) {
+                    return KC_CMD_BAD;
+                }
+                c->hex[j / 2u] = (uint8_t)((c->hex[j / 2u] << 4) | (uint8_t)hi);
+            }
+        } else {
+            while (i < n && got < 2u && v[i] >= '0' && v[i] <= '9') {
+                uint32_t val = 0;
+                while (i < n && v[i] >= '0' && v[i] <= '9') {
+                    val = val * 10u + (uint32_t)(v[i++] - '0');
+                    if (val > 0xFFFFFFu) {
+                        return KC_CMD_BAD;
+                    }
+                }
+                c->arg[got++] = val;
+                while (i < n && (v[i] == ',' || v[i] == ' ')) {
+                    i++;
+                }
+            }
+            if (cmds[k].nargs != 0xFEu && got != cmds[k].nargs) {
+                return KC_CMD_BAD;
+            }
+        }
+        if (i >= n || v[i] != ')') {
+            return KC_CMD_BAD;
+        }
+        c->id = cmds[k].id;
+        return c->id;
+    }
+    return KC_CMD_NONE;
+}
+
+void kc_btn_press(kc_btn_t *b, uint16_t long_ms)
 {
     b->active = true;
     b->long_sent = false;
+    b->long_ms = long_ms;
     b->held_ms = KC_BTN_DEBOUNCE_MS;   /* the wake-up controller already saw this much */
 }
 
@@ -64,7 +191,7 @@ kc_btn_event_t kc_btn_poll(kc_btn_t *b, bool pressed, uint16_t dt_ms)
         if (b->held_ms < 0xFFFFu - dt_ms) {
             b->held_ms = (uint16_t)(b->held_ms + dt_ms);
         }
-        if (!b->long_sent && b->held_ms >= KC_LONG_PRESS_MS) {
+        if (!b->long_sent && b->held_ms >= b->long_ms) {
             b->long_sent = true;
             return KC_BTN_LONG;
         }
@@ -238,6 +365,39 @@ kc_res_t kc_page_delete(uint8_t slot)
     return r;
 }
 
+/* ---- settings ------------------------------------------------------------ */
+
+void kc_settings_load(kc_settings_t *s)
+{
+    uint8_t raw[KC_SETTINGS_LEN];
+
+    if (epd_store_flash_claim() && flash_read(KC_SETTINGS_ADDR, raw, sizeof(raw))) {
+        (void)kc_settings_decode(raw, s);
+    } else {
+        kc_settings_defaults(s);
+    }
+    epd_store_flash_release();
+}
+
+kc_res_t kc_settings_save(const kc_settings_t *s)
+{
+    uint8_t raw[KC_SETTINGS_LEN], back[KC_SETTINGS_LEN];
+    uint32_t got = 0;
+    kc_res_t r = KC_OK;
+
+    kc_settings_encode(s, raw);
+    if (!epd_store_flash_claim()
+            || spi_flash_block_erase(KC_SETTINGS_ADDR, SPI_FLASH_OP_SE) != SPI_FLASH_ERR_OK
+            || spi_flash_write_data(raw, KC_SETTINGS_ADDR, sizeof(raw), &got) != SPI_FLASH_ERR_OK
+            || got != sizeof(raw)
+            || !flash_read(KC_SETTINGS_ADDR, back, sizeof(back))
+            || memcmp(raw, back, sizeof(raw)) != 0) {
+        r = KC_ERR_FLASH;
+    }
+    epd_store_flash_release();
+    return r;
+}
+
 /* ---- keep awake ------------------------------------------------------------ */
 
 static uint8_t s_holds;
@@ -268,6 +428,12 @@ static volatile bool s_btn_edge;
 static timer_hnd s_btn_timer = EASY_TIMER_INVALID_TIMER;
 static void (*s_on_short)(void);
 static void (*s_on_long)(void);
+static uint16_t s_long_ms = KC_LONG_PRESS_MS;
+
+void kc_button_set_long_ms(uint16_t ms)
+{
+    s_long_ms = ms;
+}
 
 void kc_button_pin_config(void)
 {
@@ -329,7 +495,7 @@ arch_main_loop_callback_ret_t kc_on_system_powered(void)
     if (s_btn_edge) {
         s_btn_edge = false;
         if (!s_btn.active && s_btn_timer == EASY_TIMER_INVALID_TIMER) {
-            kc_btn_press(&s_btn);
+            kc_btn_press(&s_btn, s_long_ms);
             s_btn_timer = app_easy_timer(KC_BTN_POLL_MS / 10u, btn_poll_cb);
         }
     }

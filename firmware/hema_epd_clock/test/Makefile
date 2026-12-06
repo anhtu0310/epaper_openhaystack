@@ -11,9 +11,9 @@ SRC      = ../src/epd
 CFLAGS   = -std=c99 -Wall -Wextra -Werror -O1 -I stub -I $(SRC)
 
 TESTS    = test_time test_gfx test_board
-TOOLS    = render
+TOOLS    = render kc_preview
 
-.PHONY: all clean render
+.PHONY: all clean render preview
 # `all` runs the tests and BUILDS the tools without running them. The tools are
 # diagnostics rather than tests, so running them here would mean nothing - but
 # leaving them out of the default target entirely is how render.c came to spend
@@ -50,6 +50,17 @@ test_board: test_board.c $(SRC)/epd_board.c $(SRC)/epd_board.h
 render: render.c $(SRC)/epd_cmdparser.c $(SRC)/epd_gfx.c $(SRC)/epd_time.c $(SRC)/epd_font_data.c
 	$(CC) $(CFLAGS) -o $@ render.c \
 		$(SRC)/epd_cmdparser.c $(SRC)/epd_gfx.c $(SRC)/epd_time.c $(SRC)/epd_font_data.c
+
+# Keychain screens (status, drawing mode) as pictures. Also a check: fails if
+# the renderer finds a problem in either script. See kc_preview.c.
+KC = ../src
+kc_preview: kc_preview.c $(KC)/kc_screens.c $(KC)/kc_screens.h $(KC)/kc_qr.h $(SRC)/epd_cmdparser.c $(SRC)/epd_gfx.c $(SRC)/epd_time.c $(SRC)/epd_font_data.c
+	$(CC) $(CFLAGS) -I $(KC) -o $@ kc_preview.c $(KC)/kc_screens.c \
+		$(SRC)/epd_cmdparser.c $(SRC)/epd_gfx.c $(SRC)/epd_time.c $(SRC)/epd_font_data.c
+
+PREVIEW_DIR ?= preview
+preview: kc_preview
+	mkdir -p $(PREVIEW_DIR) && ./kc_preview $(PREVIEW_DIR)
 
 clean:
 	rm -f $(TESTS) $(TOOLS)
