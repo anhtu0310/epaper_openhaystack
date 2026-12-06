@@ -1086,6 +1086,7 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
 | 2026-12-06 | Probe on USB but not answering (CMD_INFO failed). v2 not yet on the tag. Old firmware saved as backups/bank2-v1-2026-12-05.bin. |
 | 2026-12-06 | Probe replugged. v2 run from RAM, then installed in slot 2 and verified. Password, settings, elder mode and refusal without the password tested on the tag over Bluetooth, then reset. |
 | 2026-12-06 | Found: the link dropped while drawing the status screen (~0.5 s busy vs Linux's 0.42 s limit; stack measured and ruled out). Fixed by asking for a 4 s timeout after connecting; reinstalled; tested. Full backup made; test pages (slots 4 and 8) deleted. |
+| 2026-12-06 | All session-2 work committed (`2216941`) and pushed to GitHub `main`, so GitHub Pages can serve `docs/` (Settings → Pages → branch `main`, folder `/docs`). |
 
 ---
 
