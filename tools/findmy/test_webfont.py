@@ -4,7 +4,8 @@ tools/make_webfont.py).
 
 - every file parses, has every size 8-40 and every Vietnamese letter;
 - at small sizes the holes in "e", "a", "o", "ê", "ơ" stay open (the problem
-  that started this: an "e" drawn as a black blob).
+  that started this: an "e" drawn as a black blob);
+- thin weights keep letters in one piece (no broken strokes).
 
 Run:  python3 -I tools/findmy/test_webfont.py
 """
@@ -14,13 +15,13 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONTS = os.path.abspath(os.path.join(HERE, "..", "..", "docs", "fonts"))
-WEIGHTS = ("semibold", "bold", "extrabold")
+WEIGHTS = ("regular", "semibold", "bold", "extrabold")
 VIET = ("ĂăÂâĐđÊêÔôƠơƯưĨĩŨũ"
         + "".join(chr(c) for c in range(0x1EA0, 0x1EFA)))
 
 
 # Same rule as STEP_DOWN / weightAt in docs/index.html.
-STEP_DOWN = {"extrabold": (14, "bold"), "bold": (9, "semibold")}
+STEP_DOWN = {"extrabold": (14, "bold"), "bold": (9, "semibold"), "regular": (9, "semibold")}
 
 
 def weight_at(weight, px):
@@ -68,6 +69,25 @@ def holes(pix):
     return sum(1 for r in range(h) for c in range(w) if not pix[r][c] and (r, c) not in seen)
 
 
+def pieces(pix):
+    """Separate black parts (touching corners count as joined)."""
+    h, w = len(pix), len(pix[0]) if pix else 0
+    seen, n = set(), 0
+    for r0 in range(h):
+        for c0 in range(w):
+            if not pix[r0][c0] or (r0, c0) in seen:
+                continue
+            n += 1
+            stack = [(r0, c0)]
+            while stack:
+                r, c = stack.pop()
+                if (r, c) in seen or not (0 <= r < h and 0 <= c < w) or not pix[r][c]:
+                    continue
+                seen.add((r, c))
+                stack += [(r + i, c + j) for i in (-1, 0, 1) for j in (-1, 0, 1)]
+    return n
+
+
 class WebFont(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -91,11 +111,22 @@ class WebFont(unittest.TestCase):
                     pix = self.fonts[w][px][2][ch][5]
                     self.assertGreater(holes(pix), 0, f"{choice}->{w} {px}px {ch!r} has no open hole")
 
+    def test_strokes_stay_whole(self):
+        """Thin weights must not break letters apart (the other way text goes
+        wrong): one-piece letters stay one piece at every size the page uses."""
+        for choice in WEIGHTS:
+            for px in range(8, 41):
+                w = weight_at(choice, px)
+                for ch in "acehmnosuvwxzACEGHMNOSUW0235689":
+                    pix = self.fonts[w][px][2][ch][5]
+                    self.assertEqual(pieces(pix), 1, f"{choice}->{w} {px}px {ch!r} is broken")
+
     def test_step_down_needed(self):
         """Without the step-down the heavy weights do close holes: keep the
         rule in sync with the fonts (if this fails, the rule may be relaxed)."""
         self.assertEqual(holes(self.fonts["extrabold"][10][2]["e"][5]), 0)
         self.assertEqual(holes(self.fonts["bold"][8][2]["a"][5]), 0)
+        self.assertGreater(pieces(self.fonts["regular"][8][2]["w"][5]), 1)
 
 
 if __name__ == "__main__":

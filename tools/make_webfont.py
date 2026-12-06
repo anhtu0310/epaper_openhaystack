@@ -20,12 +20,13 @@ Font: Noto Sans (SIL Open Font License 1.1, no reserved font name), version
 2.015, the copies in CrossPoint's lib/EpdFont/builtinFonts/source/NotoSans/
 (commit 68d2bc0), also on https://github.com/notofonts/latin-greek-cyrillic.
 sha256 of the files used:
+  NotoSans-Regular.ttf   fe8c022f48d8dd29f17b744d16f9346f4357e16f7d4f7be58b000ae7c291b614
   NotoSans-SemiBold.ttf  f392c1b0ca7861be781481fb661b337370c3261e1f9e5613be21a8ac4f068495
   NotoSans-Bold.ttf      13a813c49624ae3ba3c5c6e72c5ebffc4b9e1e6ea32f421c04069b037c6ad431
   NotoSans-ExtraBold.ttf d68a0c2644d859f6555ffd75141f3ac27f37811fdad92bce029b0e723ee21b81
 
 Run (needs: pip install freetype-py):
-  tools/.venv/bin/python tools/make_webfont.py <dir with the three .ttf> docs/fonts
+  tools/.venv/bin/python tools/make_webfont.py <dir with the four .ttf> docs/fonts
 
 File format (.kcbf, little-endian), read by docs/index.html (loadBitFont):
   "KCBF" u8 version=1 u8 nSizes
@@ -41,7 +42,7 @@ import sys
 
 import freetype
 
-WEIGHTS = {"semibold": "NotoSans-SemiBold.ttf", "bold": "NotoSans-Bold.ttf",
+WEIGHTS = {"regular": "NotoSans-Regular.ttf", "semibold": "NotoSans-SemiBold.ttf", "bold": "NotoSans-Bold.ttf",
            "extrabold": "NotoSans-ExtraBold.ttf"}
 SIZES = range(8, 41)           # pixel sizes the page may ask for
 CUT = 6 / 15                   # CrossPoint's 1-bit cut: 6 of 15 grey levels

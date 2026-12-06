@@ -1092,3 +1092,50 @@ tools/.venv/bin/python tools/keychain_ble.py --name Tag-XXXXXX "setpw <new>"    
   browser for 10-20 s and the page posts its result to a small local server.
 - Known limit: at 9 px the space is 2 px and can look like 1 px next to round
   letters; 10 px and up read well.
+
+### Thin (Regular) weight (2026-12-06)
+- Asked for: non-bold text for elder pages, like the firmware status screen
+  (its 5x7 font has 1 px strokes). CrossInk (github.com/uxjulia/CrossInk,
+  MIT, commit d53849e, a CrossPoint fork) was checked: its small UI font is
+  Inter Regular, made 1-bit **without** hinting and cut at 2/16 grey (≈12 %),
+  for a ~220 ppi screen. On our ~110 ppi panel that comes out blurred and
+  bold (comparison: `thin/cmp11.png` in the session scratchpad).
+- Compared at 10 and 12 px, all with full Vietnamese: Noto Sans Regular
+  (hinted, 38 %), Inter Regular (CrossInk way / hinted 38 % / hinted 25 %),
+  Lexend Deca Regular. Noto Regular was cleanest; Inter lost the grave on
+  "Bình" at 10 px and drew "ỉ" oddly; Lexend is wide.
+- Added `regular` (Noto Sans Regular 2.015, same CrossPoint source, sha256
+  in the script) to `tools/make_webfont.py` →
+  `docs/fonts/noto-sans-regular.kcbf` (408,514 B). Re-running the script
+  rebuilt the other three files byte-identical.
+- Menu: "Thin (Regular)" (`fine`) in every thickness menu (`THICK`).
+- New test `test_strokes_stay_whole`: one-piece letters
+  (`acehmnosuvwxzACEGHMNOSUW0235689`) stay one piece at every size. It found
+  Regular w, M, W broken at 8 px, so `STEP_DOWN` also has
+  `regular: [9, 'semibold']` (Regular uses SemiBold below 9 px). The test
+  fails without that rule (checked).
+- Headless Firefox, contact + info pages in Thin: clean, white header text
+  readable, QR codes decode (wa.me, tel:, zalo.me, link). Side by side with
+  Bold: `thin/bold-vs-thin.png` in the session scratchpad.
+
+### Map QR on the address page, and a QR text bug (2026-12-06)
+- Form: `emap` (checkbox, on by default) and `emaplink` (optional own link,
+  e.g. a `maps.app.goo.gl/…` share link; `https://` added if no scheme). Both
+  are remembered with the rest of the form.
+- `mapsUrl(addr)` in `docs/index.html`: `https://maps.google.com/?q=` + the
+  address with whitespace collapsed, `% & # + ?` %-escaped, spaces as `+`,
+  letters left as UTF-8. Sample Hà Nội address: 108 bytes this way vs 206
+  fully %-escaped; with the label that is a version 6 QR at 2 px per dot
+  (the page warns "dots are small"). A share link (~34 bytes) is version 3.
+- Address page: QR drawn first at the right (`drawQR`, label "Bản đồ" /
+  "Map"), then the header band and text in the remaining width.
+- **Bug fixed:** qrcode-generator's default `stringToBytes` keeps only the
+  low byte of each character, so any QR with Vietnamese letters (plain-text
+  QR on the info page, and the map QR) held wrong bytes. The page now sets
+  `qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8']`. ASCII payloads
+  are unchanged.
+- Checked in headless Firefox, decoded with OpenCV: the map URL with the
+  Vietnamese address, the own share link, and the plain text
+  "Mật khẩu Wi-Fi: hoa hồng" all read back exactly; every earlier QR as
+  before. Pages: `thin/map-pages.png` in the session scratchpad. Not yet
+  scanned with a phone from the real screen.

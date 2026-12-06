@@ -19,14 +19,15 @@ panel), turned into a keychain:
 - **Slideshow**: next picture every 1 h … 7 days, or off.
 - **Elder / child mode**: contact pages ("I am lost", "I need assistance",
   "Please contact" or your own header) with a QR code per contact that
-  calls, opens WhatsApp / Zalo / SMS, or opens your own link; the button only
-  cycles those pages and returns to page 1.
+  calls, opens WhatsApp / Zalo / SMS, or opens your own link; a Google Maps
+  QR next to the home address; the button only cycles those pages and
+  returns to page 1.
 - **Info page maker**: a general page (title, big line, text, optional QR)
   for a name card, a "return to owner" note, Wi-Fi details, a link…
 - Pages made on the phone use pixel fonts made from Noto Sans (SIL Open Font
   License, `docs/fonts/OFL-NotoSans.txt`) the way CrossPoint Reader makes its
   e-ink fonts, so small Vietnamese and English text stays sharp
-  (`tools/make_webfont.py`).
+  (`tools/make_webfont.py`). Four thicknesses, from Thin (Regular) to Heavy.
 - The phone page shows battery, signal strength and the tag's settings.
 - Extended sleep between radio packets for coin-cell life.
 

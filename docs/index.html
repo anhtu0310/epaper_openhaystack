@@ -163,6 +163,8 @@
       <label><input id="eqrlabel" type="checkbox" checked> Say under the QR what it does</label></div>
     <h3>Home address (optional)</h3>
     <textarea id="eaddr" placeholder="Số nhà, đường, phường, quận, thành phố"></textarea>
+    <div class="row"><label><input id="emap" type="checkbox" checked> Google Maps QR next to the address</label></div>
+    <div class="row"><input id="emaplink" type="text" class="grow" placeholder="Optional: Google Maps share link instead (exact pin, bigger QR dots), e.g. https://maps.app.goo.gl/…"></div>
     <h3>Medical notes (optional)</h3>
     <textarea id="emed" placeholder="e.g. Bị tiểu đường, dị ứng penicillin, nhóm máu O"></textarea>
     <div class="row tools"><button id="epreview">Make pages</button>
@@ -654,7 +656,8 @@ $('elderoff').onclick = () => busy('Turning elder mode off…', async () => {
  * measureText / fillText are answered from the bitmap font and recorded, then
  * stamped onto the finished page. QR codes are added last at exact pixels. */
 const SS = 4;
-const THICK = [['normal', 'Normal (Bold)', 'bold'], ['heavy', 'Heavy (ExtraBold)', 'extrabold'], ['thin', 'Light (SemiBold)', 'semibold']];
+const THICK = [['normal', 'Normal (Bold)', 'bold'], ['heavy', 'Heavy (ExtraBold)', 'extrabold'],
+  ['thin', 'Light (SemiBold)', 'semibold'], ['fine', 'Thin (Regular)', 'regular']];
 document.querySelectorAll('select.thick').forEach((sel) => THICK.forEach(([v, t]) => sel.add(new Option(t, v))));
 const weightOf = (id) => (THICK.find((t) => t[0] === $(id).value) || THICK[0])[2];
 
@@ -664,8 +667,9 @@ const bitFonts = {};                  // file weight -> Promise<{ px -> { asc, d
 /* Heavier weights fill the holes of small letters (tools/findmy/test_webfont.py
  * found ExtraBold "e" closed at 10-13 px, Bold "a" at 8 px), so each weight
  * steps down at small sizes: ExtraBold -> Bold below 14 px, Bold -> SemiBold
- * below 9 px. */
-const STEP_DOWN = { extrabold: [14, 'bold'], bold: [9, 'semibold'] };
+ * below 9 px. Regular goes the other way: its 1 px strokes break apart at 8 px
+ * (w, M, W in two pieces), so it uses SemiBold below 9 px. */
+const STEP_DOWN = { extrabold: [14, 'bold'], bold: [9, 'semibold'], regular: [9, 'semibold'] };
 function weightAt(weight, px) {
   while (STEP_DOWN[weight] && px < STEP_DOWN[weight][0]) weight = STEP_DOWN[weight][1];
   return weight;
@@ -846,8 +850,8 @@ function drawLines(x, lines, px, left, top, maxW = 0, align = 'left') {
 const QR_TYPES = [['call', 'Call'], ['whatsapp', 'WhatsApp'], ['zalo', 'Zalo'], ['sms', 'SMS'],
                   ['link', 'Own link'], ['text', 'Plain text'], ['none', 'No QR']];
 const QR_LABEL = {
-  vi: { call: 'Quét để gọi', whatsapp: 'WhatsApp', zalo: 'Zalo', sms: 'Quét để nhắn', link: 'Quét mã', text: 'Quét mã' },
-  en: { call: 'Scan to call', whatsapp: 'WhatsApp', zalo: 'Zalo', sms: 'Scan to text', link: 'Scan me', text: 'Scan me' },
+  vi: { call: 'Quét để gọi', whatsapp: 'WhatsApp', zalo: 'Zalo', sms: 'Quét để nhắn', link: 'Quét mã', text: 'Quét mã', map: 'Bản đồ' },
+  en: { call: 'Scan to call', whatsapp: 'WhatsApp', zalo: 'Zalo', sms: 'Scan to text', link: 'Scan me', text: 'Scan me', map: 'Map' },
 };
 function fillQrSelect(sel, withText) { QR_TYPES.forEach(([v, t]) => { if (v !== 'text' || withText) sel.add(new Option(t, v)); }); }
 /* Phone number in international form, digits only (for wa.me). */
@@ -881,6 +885,16 @@ function qrPayload(type, phone, link, cc) {
 }
 /* QR at the right edge, full height, optional label under it. Returns
  * [width taken, warning]. */
+/* QR text as UTF-8. The library's default keeps only the low byte of each
+ * character, which garbled Vietnamese letters in plain-text and map QR codes. */
+qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+/* Google Maps search for an address (or "lat, long"). Letters stay as UTF-8
+ * rather than %-escapes: a Vietnamese address is half as long that way, so the
+ * QR dots are bigger; phone QR readers open such links fine. Spaces -> "+". */
+function mapsUrl(addr) {
+  return 'https://maps.google.com/?q=' + addr.replace(/\s+/g, ' ').trim()
+    .replace(/[%&#+?]/g, encodeURIComponent).replace(/ /g, '+');
+}
 function drawQR(pg, data, label) {
   const labelH = label ? 12 : 0;
   let q = null, n = 0, scale = 0;
@@ -922,7 +936,7 @@ function persist(key, ids) {
   const save = () => { const f = {}; ids.forEach((k) => f[k] = $(k).type === 'checkbox' ? $(k).checked : $(k).value); localStorage.setItem(key, JSON.stringify(f)); };
   ids.forEach((id) => { $(id).addEventListener('input', save); $(id).addEventListener('change', save); });
 }
-persist(FORM_KEY, ['elang', 'ethick', 'ehead', 'eheadtxt', 'esub', 'ename', 'eaddr', 'emed', 'ecc', 'eqrlabel',
+persist(FORM_KEY, ['elang', 'ethick', 'ehead', 'eheadtxt', 'esub', 'ename', 'eaddr', 'emap', 'emaplink', 'emed', 'ecc', 'eqrlabel',
                    'cn0', 'cp0', 'cq0', 'cl0', 'cn1', 'cp1', 'cq1', 'cl1', 'cn2', 'cp2', 'cq2', 'cl2']);
 persist(INFO_KEY, ['gtitle', 'gbig', 'gtext', 'gqr', 'gqrval', 'gqrlabel', 'gthick', 'galign', 'gslot', 'gcontact']);
 [0, 1, 2].forEach((i) => { $(`cl${i}`).hidden = $(`cq${i}`).value !== 'link'; });
@@ -981,8 +995,16 @@ async function makeContactPages() {
   for (const [title, id] of [[T.addr, 'eaddr'], [T.med, 'emed']]) {
     const text = $(id).value.trim(); if (!text) continue;
     const pg = newPage(font), x = pg.x;
-    band(pg, 0, 0, H, 21); line(x, title, H - 10, 15, 9, 5, 3); x.fillStyle = '#000';
-    const [px, l] = fitText(x, text, H - 10, W - 26, 24, 10);
+    let tw = H;                         /* text width: less the map QR, if any */
+    if (id === 'eaddr' && $('emap').checked) {
+      const own = $('emaplink').value.trim();
+      const data = own ? (/^[a-z][a-z0-9+.-]*:/i.test(own) ? own : 'https://' + own) : mapsUrl(text);
+      const [size, w2] = drawQR(pg, data, withLabel ? L.map : '');
+      if (w2) warns.push(`${T.addr}: ${w2}`);
+      if (size) tw = H - size - 4;
+    }
+    band(pg, 0, 0, tw, 21); line(x, title, tw - 10, 15, 9, 5, 3); x.fillStyle = '#000';
+    const [px, l] = fitText(x, text, tw - 10, W - 26, 24, 10);
     drawLines(x, l, px, 5, 24);
     pages.push(finishPage(pg));
   }

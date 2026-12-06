@@ -1065,6 +1065,49 @@ was never pushed.
 is clean at all sizes, Vietnamese marks are clear, every QR code still reads
 back correctly, no script errors, the password self-test passes.
 
+## Session 2, part 6 - 2026-12-06: a thin (non-bold) text choice
+
+**What you asked:** a non-bold option for the elder pages, like the small
+font on the tag's status screen, and you pointed at the CrossInk project.
+
+**What I found:** CrossInk's small menu font is Inter Regular, made for a
+much sharper screen (about twice our pixels per inch) and without the
+grid-snapping step ("hinting"). Copied as-is it looks blurred and bold on our
+tag. Drawing the same Vietnamese text in several regular (non-bold) fonts,
+Noto Sans Regular, the lighter sister of the font we already use, came out
+cleanest. Inter lost an accent ("Bình" became "Binh") at the smallest size.
+
+**What changed:**
+- The thickness menu has a fourth choice, **Thin (Regular)**. It works on the
+  elder/child contact pages and the info page.
+- A new font file, `docs/fonts/noto-sans-regular.kcbf`, made by the same script
+  (`tools/make_webfont.py`).
+- A new check in `tools/findmy/test_webfont.py`: letters must not break into
+  pieces. It caught that Regular breaks "w", "M" and "W" at the smallest size
+  (8 px), so at that one size the page uses the next weight up, as it already
+  does the other way for the heavy weights.
+
+**Checked:** in a browser, all sample pages in Thin look clean, the white
+header text is readable, and the QR codes still read correctly. Not yet seen
+on the real tag.
+
+**Then you asked for a Google Maps QR next to the address.**
+- The address page now has a QR code on the right that opens Google Maps
+  searching for the address. A tick box in the form turns it off.
+- There is also a box for your own Google Maps share link (in Google Maps:
+  Share → Copy link). That link is shorter, so the QR dots are bigger and
+  easier to scan, and it points at the exact spot rather than a search.
+- A long address makes a dense QR code with small dots; the page then shows
+  a warning so you remember to test it with a phone.
+
+**A bug found on the way:** the QR library turned each letter into one byte,
+which garbled Vietnamese letters inside a QR code (for example a plain-text
+QR on the info page). It now uses UTF-8, the normal way to store such
+letters. Checked: a QR with "Mật khẩu Wi-Fi: hoa hồng" and the map link with a
+Vietnamese address both read back exactly.
+
+---
+
 ## Fixes and mistakes during parts 13-17 (all corrected)
 
 1. **Edit did not apply:** my first scripted change to the start-up code
@@ -1205,6 +1248,9 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
 | 2026-12-06 | Small text sticking together: causes measured (bold weight, 35 % cut, off-grid letters). Checked T-Anh17/eink_da14585_104x212: no usable Vietnamese font (29 letters, most marks missing, no licence). Next: free pixel fonts with full Vietnamese. |
 | 2026-12-06 | Phone page text redone with pixel fonts (Noto Sans made the CrossPoint way: FreeType, hinting, 38 % cut), three weights, automatic lighter weight at small sizes; new font test. Tested in a browser. |
 | 2026-12-06 | Website changes committed (`13e8dc0`) and pushed; GitHub Pages serves the new page and fonts. Firmware unchanged since the 4 s link-timeout fix, so no new flash was needed. |
+| 2026-12-06 | You reported that drawing mode no longer starts after turning on elder mode. In elder mode the hold is 5 s on purpose (1.5 s normally), and the code path shows nothing else that blocks it. The probe could not reach the tag to check its button counter, so this is still open. |
+| 2026-12-06 | Thin (Regular) text choice added to the phone page, after comparing CrossInk's Inter, Noto Regular and Lexend Deca; new test for broken letters. Tested in a browser, not yet pushed. |
+| 2026-12-06 | Google Maps QR on the address page (or your own share link); fixed Vietnamese letters inside QR codes (UTF-8). Tested in a browser, not yet pushed. |
 
 ---
 
@@ -1313,3 +1359,6 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
   at small sizes, so they come out sharp instead of blurry.
 - **FreeType**: the free text-drawing library used by Linux, Android and many
   devices; it turns font outlines into pixels.
+- **Regular / SemiBold / Bold / ExtraBold:** weights of the same font, from thinnest to heaviest strokes.
+- **UTF-8:** the usual way to store text as bytes; Vietnamese letters take 2-3 bytes each. A QR code stores bytes, so the page must use UTF-8 for letters outside plain English.
+- **Google Maps share link:** a short link (maps.app.goo.gl/…) made by Share → Copy link in Google Maps; it opens one exact place.
