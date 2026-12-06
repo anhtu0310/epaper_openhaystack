@@ -1204,6 +1204,7 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
 | 2026-12-06 | Phone page: crisper text (4x drawing, Be Vietnam Pro font), header menu or own header, QR per contact (call / WhatsApp / Zalo / SMS / own link), new general "Info page" maker. Tested in a browser; QR codes read back correctly. |
 | 2026-12-06 | Small text sticking together: causes measured (bold weight, 35 % cut, off-grid letters). Checked T-Anh17/eink_da14585_104x212: no usable Vietnamese font (29 letters, most marks missing, no licence). Next: free pixel fonts with full Vietnamese. |
 | 2026-12-06 | Phone page text redone with pixel fonts (Noto Sans made the CrossPoint way: FreeType, hinting, 38 % cut), three weights, automatic lighter weight at small sizes; new font test. Tested in a browser. |
+| 2026-12-06 | Website changes committed (`13e8dc0`) and pushed; GitHub Pages serves the new page and fonts. Firmware unchanged since the 4 s link-timeout fix, so no new flash was needed. |
 
 ---
 
