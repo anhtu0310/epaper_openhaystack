@@ -1377,6 +1377,7 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
 | 2026-12-06 | Questions about elder mode. The slideshow also runs in elder mode, through the contact pages. An info page shows in elder mode only if saved as a "Contact page". Found two problems: saving the contact pages again deletes such info pages, and an info page in a lower slot becomes the elder home page instead of "I am lost". Not fixed yet. |
 | 2026-12-06 | Second power recording (elder mode, Find My beacon every 2 s): sleep 7.5 µA + bursts 2.8 µA = ~10.3 µA, about 2.4 years on a CR2032 without refreshes. The meter export had gaps; `tools/power_analyze.py` now handles them. Refresh energy still unmeasured (meter overloads). |
 | 2026-12-06 | Firmware 2.1 (home page per mode, no slideshow in elder mode) tested and installed after a full backup; website: home-page button, slots 11-16 kept for contact pages, info pages no longer deleted. Sleep current checked pin by pin: nothing to fix in firmware. |
+| 2026-12-06 | Firmware 2.1, website home button and contact-slot rules, power notes and `tools/power_analyze.py` pushed (`f8dfde6`). You said the current consumption is not a big concern for now: sleep-current work saved for later (open items in the technical notes, "Sleep current: what was checked"). |
 
 ---
 
