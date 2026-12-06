@@ -933,11 +933,44 @@ time, only while connected); the answer `GAPC_CON_RSSI_IND` arrives in
   (v4 = 33 modules = 99 px, still fits 104 px but touches the edge).
 
 ### Website
-- Elder pages are drawn on the phone (fonts with Vietnamese), thresholded,
-  stored in the top slots (1 page → 16; 4 pages → 13-16), then
-  `ELDER(on, mask)`. Old contact slots no longer used are deleted. Each phone
-  number gets a `tel:` QR (decoded OK with OpenCV: tel:0912345678,
-  tel:0987654321).
+- Elder pages are drawn on the phone, stored in the top slots (n pages →
+  slots 17-n … 16, at most 6: 3 contacts + address + medical), then
+  `ELDER(on, mask)`. Old contact slots no longer used are deleted.
+- **Page drawing engine.** First version (2026-12-06, after the user's photo
+  of broken letters): browser text drawn at 4x with Be Vietnam Pro Bold and
+  cut at 35 % ink. Better, but small text merged (holes in "e" filled, letters
+  touching) and the user found both the bold and lighter cuts not right.
+  **Replaced the same day by pixel fonts** (see "Pixel fonts" below). What
+  stayed: black bands are drawn at 4x and reduced (`reduce`, cut 50 %), QR
+  codes are added last at whole-pixel module size (`drawQR`: largest scale
+  that fits; error level M, else L; < 3 px per module → warning);
+  `fitLine` shrinks a line until it fits; `block` wraps onto 2 lines instead
+  of going below 11 px (contact names).
+- **Header choices** (page 1): I am lost / I need assistance / Please contact /
+  Emergency contact (vi + en), or free text; plus an optional line under it
+  (default "Xin hãy gọi giúp:" / "Please call:"). Pages 2-3 header:
+  "NGƯỜI THÂN" / "ALSO CONTACT".
+- **QR types** (`qrPayload`), per contact and on the info page:
+  | type | QR content |
+  |---|---|
+  | Call | `tel:<digits, + kept>` |
+  | WhatsApp | `https://wa.me/<international digits>`; a number starting with 0 gets the country code box (default 84) instead of the 0 |
+  | Zalo | `https://zalo.me/<digits>` |
+  | SMS | `sms:<digits>` |
+  | Own link | as typed; `https://` added when it has no scheme |
+  | Plain text (info page only) | as typed, e.g. `WIFI:T:WPA;S:…;P:…;;` |
+  Optional small label under the QR ("Quét để gọi", "WhatsApp", …).
+- **Info page**: title (black band), big line, wrapped text, optional QR,
+  left/centre; saved to any slot, optionally marked as a contact page (adds
+  the slot to the elder mask with `ELDER(current, mask)`).
+- Tap any preview → it is copied into the drawing area for hand edits.
+- Form contents are kept in the browser (`kc-elder-form`, `kc-info-form` in
+  localStorage) so they survive a reload; nothing is sent anywhere but the tag.
+- Tested in headless Firefox with sample data: all QR codes decode with
+  OpenCV to the expected content (wa.me/84912345678, tel:+6583540000,
+  zalo.me/0987654321, sms:0912345678, https://t.me/…, github link, a long
+  WIFI: string with the small-dots warning); no script errors; password
+  self-test OK; phone-width layout checked.
 - All GATT operations go through one queue (`gatt()`), because Web Bluetooth
   rejects overlapping operations and the info panel polls every 4 s.
 - The browser stores K (not the password) in localStorage as `kcpw:<name>`
@@ -994,3 +1027,68 @@ tools/.venv/bin/python tools/keychain_ble.py --name Tag-XXXXXX "setpw <new>"    
 - Not yet tried on the tag: the drawing-mode screen with the QR (needs a real
   button hold), the 5 s elder hold, the 2-minute return to page 1, an hourly
   slideshow step, the website from a phone.
+
+### Small text: findings (2026-12-06)
+- Text under ~14 px with Be Vietnam Pro Bold at cover 0.35 merges ("e"
+  filled, "rr" joined): stroke ~1.6 px vs ~1 px counters/gaps, a black-leaning
+  cut, and an unhinted font off the pixel grid. Same text tried: 700/50 %
+  (strokes break), 700/35 %/+0.6 px spacing (still filled "e"), 600/45 %/+0.5
+  px (clean), 500/45 % (clean but faint; the user finds it not right either).
+- Checked https://github.com/T-Anh17/eink_da14585_104x212 (commit 133bd03,
+  2026-03-31) for Vietnamese rendering. Nothing to reuse:
+  - `src/Fonts/font12VI.c` and `font24VI.c` hold the *same* 29 bitmaps
+    (8x19, from Roboto Condensed): lowercase only, accents only on â ê ô;
+    no ă đ ơ ư and no tone marks (sắc, huyền, …). The struct type (`CH_CN`,
+    with a 3-byte index) does not match the data (no index bytes).
+  - `font16VI.c` `EPD_FontUTF8_8x14_VN`: 270 entries, auto-generated, mixed
+    row lengths; the drawn glyphs are tiny broken shapes; not used by any code.
+  - The web tool (`webtool/`, React) only converts pictures (threshold,
+    ordered or Floyd-Steinberg dithering); it draws no text.
+  - The repo has no licence file, so its files could not be copied anyway.
+- Real fix for small sizes: a bitmap ("pixel") font designed on the grid,
+  with full Vietnamese, under a free licence. Not chosen yet.
+
+### Pixel fonts for the phone page (2026-12-06)
+- Idea from the user's own calendar project
+  (github.com/anhtu0310/7.5-in-Epaper-Vietnam-Calendar-, `SOURCE.md`), which
+  imported CrossPoint Reader's 1-bit Ubuntu Bold font. CrossPoint
+  (github.com/crosspoint-reader/crosspoint-reader, MIT, commit 68d2bc0)
+  `lib/EpdFont/scripts/fontconvert.py`: FreeType, `FT_LOAD_FORCE_AUTOHINT`,
+  exact size, 1-bit cut at 6/15 (≈38 %) of the grey level, heavier weights
+  (SemiBold/ExtraBold) for UI text "so its strokes stay solid at the 1-bit
+  cutoff".
+- Compared at 11-24 px (`fontwork/` in the session scratchpad): Noto Sans
+  SemiBold/Bold/ExtraBold vs Ubuntu Sans + Ubuntu-Vietnamese. Ubuntu Sans has
+  only 12 of 98 Vietnamese letters; the add-on Vietnamese cut has 90 and a
+  different design ("tuổi" mismatched). Noto Sans: all 98, one design, OFL
+  1.1 with no reserved font name. Spacing: whole-pixel (hinted) advances gave
+  more even gaps than CrossPoint's fractional ones at 10-13 px.
+- `tools/make_webfont.py` (needs `pip install freetype-py`): Noto Sans 2.015
+  SemiBold / Bold / ExtraBold (sha256 in the script), 305 characters (ASCII,
+  Latin-1, all Vietnamese, – — ‘ ’ “ ” • … ₫ € № ™), sizes 8-40 px →
+  `docs/fonts/noto-sans-{semibold,bold,extrabold}.kcbf` (~440 KB each, ~180 KB
+  gzipped; the page loads only the weights it uses). Format in the script.
+  Licence: `docs/fonts/OFL-NotoSans.txt`. Be Vietnam Pro files removed.
+- Page (`docs/index.html`, "page drawing engine"): `loadBitFont(weight)`,
+  `bfWidth`, `bfDraw` (baseline = top + round(0.93 px), text NFC-normalised);
+  `textCtx` gives the layout code a canvas-like object (font / measureText /
+  fillText answered from the bitmap font; fillRect to the 4x band canvas).
+  Characters not in the font (emoji, Chinese…) fall back to the browser's
+  font at 4x, cut at 40 % (`fallbackGlyph`).
+- Thickness menu = real weights: Light = SemiBold, Normal = Bold,
+  Heavy = ExtraBold. **Step-down** (`STEP_DOWN` / `weightAt`): ExtraBold → Bold
+  below 14 px, Bold → SemiBold below 9 px, because
+  `tools/findmy/test_webfont.py` found closed holes: ExtraBold "e"/"ê" at
+  10-13 px, Bold "a" at 8 px.
+- Drawing tool: font "Noto Sans (sharp on e-ink)" (default), Bold box =
+  Bold, else SemiBold; other fonts keep the 4x browser method (cut 40 %).
+- Test: `python3 -I tools/findmy/test_webfont.py` (files parse, sizes 8-40,
+  all Vietnamese letters, holes in e a o ê ơ open at every size and choice,
+  and the step-down still needed).
+- Checked in headless Firefox: both sample scenarios (contact pages, info
+  page, heavy weight, drawing-tool text incl. emoji/Chinese fallback); all
+  QR codes decode as before; no script errors; password self-test OK.
+  Note: Firefox `--screenshot` ends before the fonts load; the test runs the
+  browser for 10-20 s and the page posts its result to a small local server.
+- Known limit: at 9 px the space is 2 px and can look like 1 px next to round
+  letters; 10 px and up read well.

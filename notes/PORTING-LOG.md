@@ -951,6 +951,120 @@ status screen.** The tag itself was fine; only the Bluetooth link was lost.
 mode and check that the QR code scans with your phone; try the website from
 your phone once GitHub Pages is on; set your own password there.
 
+## Session 2, part 3 - 2026-12-06: better contact pages and an info page
+
+You sent a photo of a contact page whose small letters looked broken, and
+asked for: clearer text, a choice of header, other QR types, and a general
+page you can fill in. All of this is in the phone page (`docs/index.html`);
+the tag's firmware did not change.
+
+**Why the letters broke.** The phone drew the text at the screen's real size.
+Browsers soften letter edges with grey pixels, and the page then turned every
+pixel into pure black or white at "half grey". Thin strokes that fell between
+two pixels became light grey and disappeared. Each phone also used its own
+built-in font.
+
+**What changed:**
+- **Text**: the page now draws everything 4 times bigger, then shrinks it,
+  and a pixel turns black when enough of it is covered. Thin strokes now
+  survive. A "Text thickness" menu (Normal / Heavy / Thin) changes how much
+  "enough" is.
+- **Font**: the pages now use **Be Vietnam Pro Bold**, a free font made for
+  Vietnamese (licence file in `docs/fonts/`). It comes with the website, so
+  every phone makes the same page. I compared it with the old method and
+  another font on the same sample before choosing it.
+- **Header**: a menu with "I am lost", "I need assistance", "Please contact",
+  "Emergency contact" (Vietnamese or English), or "Type my own…". There is also
+  a box for the line under it.
+- **QR code per contact**: Call, WhatsApp, Zalo, SMS, or your own link
+  (Telegram, Facebook, a web page…). WhatsApp needs the international number;
+  a "Country code" box (84 by default) fixes numbers that start with 0. A tick
+  box adds a small caption under the code ("Quét để gọi", "WhatsApp"…).
+- **Long names** now wrap onto two lines instead of shrinking to tiny text.
+- **Info page (new section)**: a general page with a title, a big line, some
+  text and an optional QR code (any of the above, or plain text such as Wi-Fi
+  details). Save it to any slot, and tick "Contact page" to show it in elder
+  mode too.
+- **Tap a preview** to copy it into the drawing area and fix it by hand.
+- The form remembers what you typed, in your browser only.
+- On narrow phone screens each contact now uses two lines of the form.
+- The drawing tool's text also uses the new method, with the new font
+  available as "Be Vietnam (crisp)".
+
+**Checked:** sample pages drawn in a real browser (Firefox, without a
+screen); every QR code read back with a QR reader to exactly what it should
+open; the long Wi-Fi example correctly showed the "dots are small" warning;
+no script errors; the password self-test still passes. Not yet tried from a
+phone against the tag. To get it on GitHub Pages, these changes need a commit
+and push.
+
+## Session 2, part 4 - 2026-12-06: why small text sticks together
+
+Your zoomed photo of the Wi-Fi page showed small letters running together
+(the "e" filled in). I tested the causes one by one on the same text:
+- the bold font is too thick at about 11 pixels: the hole in an "e" is
+  only about 1 pixel;
+- the "Normal" setting turns a pixel black when only 35 % of it is ink
+  (chosen so thin strokes don't vanish), so small holes and gaps fill in;
+- ordinary fonts don't line up with the pixel grid, so a gap between two
+  letters often lands half on two pixels and both turn black.
+The shrinking from 4x is not the cause. A semi-bold font with a 45 % cut and
+a little extra letter spacing was the cleanest; a regular-weight font was
+clean but looked thin and odd to you.
+
+You asked me to check another DA14585 e-paper project
+(github.com/T-Anh17/eink_da14585_104x212) for better Vietnamese text. It has
+none to reuse: its two "Vietnamese" fonts are the same 29 small letters
+without most Vietnamese marks (no ă, đ, ơ, ư, no tone marks); a third,
+larger set draws broken shapes and is not used by its code; its web tool
+only converts pictures and draws no text. It also has no licence, so it
+could not be copied anyway.
+
+The proper fix for small text is a "pixel font": letters drawn by hand on
+the pixel grid, so nothing depends on rounding. Next step: compare free
+pixel fonts that include all Vietnamese letters and marks.
+
+## Session 2, part 5 - 2026-12-06: proper e-ink fonts on the phone page
+
+You said both the bold and the lighter text still didn't look right, and
+pointed me to CrossPoint Reader and to your Vietnamese calendar project,
+where you had solved the same problem.
+
+**What your calendar project did:** it used ready-made e-ink fonts from
+CrossPoint Reader (an open e-reader firmware). CrossPoint makes them with
+FreeType, the text engine most systems use, in a special way:
+- each letter is drawn once at the exact pixel size it will be shown at;
+- "hinting" is on: strokes are moved to sit exactly on the pixel grid, so a
+  stroke is 1 or 2 full pixels wide instead of 1.5 grey ones;
+- a pixel becomes black at 38 % ink;
+- fairly heavy weights are used so strokes stay solid.
+A browser cannot do this itself: it always draws smooth grey edges, which
+the tag cannot show. So the page now carries ready-made "pixel fonts".
+
+**What I did:**
+- Compared fonts made this way. CrossPoint's Ubuntu font lacks most
+  Vietnamese letters (it borrows them from a second font that looks
+  different). **Noto Sans** has every Vietnamese letter in one design and a
+  free licence, so I chose it.
+- Wrote `tools/make_webfont.py`, which makes the pixel fonts (every size
+  from 8 to 40 pixels, three weights) into `docs/fonts/`. The website now
+  copies those exact pixels for every letter.
+- The Thickness menu now picks a real weight: Light, Normal (Bold), Heavy.
+- Added a test (`tools/findmy/test_webfont.py`). It checks that the holes in
+  "e", "a", "o", "ê", "ơ" stay open. It immediately caught that the heaviest
+  weight closes the "e" below 14 pixels, and Bold closes the "a" at 8 pixels.
+  The page now automatically uses the next lighter weight at those sizes.
+- The drawing tool's Text has the same font ("Noto Sans (sharp on e-ink)").
+- Letters the font doesn't have (emoji, Chinese) still appear, drawn the old
+  way.
+
+**Correction to part 3:** the Be Vietnam Pro font I added there is gone; it
+was never pushed.
+
+**Checked:** the same sample pages as before, drawn in a real browser: text
+is clean at all sizes, Vietnamese marks are clear, every QR code still reads
+back correctly, no script errors, the password self-test passes.
+
 ## Fixes and mistakes during parts 13-17 (all corrected)
 
 1. **Edit did not apply:** my first scripted change to the start-up code
@@ -1087,6 +1201,9 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
 | 2026-12-06 | Probe replugged. v2 run from RAM, then installed in slot 2 and verified. Password, settings, elder mode and refusal without the password tested on the tag over Bluetooth, then reset. |
 | 2026-12-06 | Found: the link dropped while drawing the status screen (~0.5 s busy vs Linux's 0.42 s limit; stack measured and ruled out). Fixed by asking for a 4 s timeout after connecting; reinstalled; tested. Full backup made; test pages (slots 4 and 8) deleted. |
 | 2026-12-06 | All session-2 work committed (`2216941`) and pushed to GitHub `main`, so GitHub Pages can serve `docs/` (Settings → Pages → branch `main`, folder `/docs`). |
+| 2026-12-06 | Phone page: crisper text (4x drawing, Be Vietnam Pro font), header menu or own header, QR per contact (call / WhatsApp / Zalo / SMS / own link), new general "Info page" maker. Tested in a browser; QR codes read back correctly. |
+| 2026-12-06 | Small text sticking together: causes measured (bold weight, 35 % cut, off-grid letters). Checked T-Anh17/eink_da14585_104x212: no usable Vietnamese font (29 letters, most marks missing, no licence). Next: free pixel fonts with full Vietnamese. |
+| 2026-12-06 | Phone page text redone with pixel fonts (Noto Sans made the CrossPoint way: FreeType, hinting, 38 % cut), three weights, automatic lighter weight at small sizes; new font test. Tested in a browser. |
 
 ---
 
@@ -1184,3 +1301,14 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
   before it declares the connection lost.
 - **Stack**: a small scratch area of the chip's memory used while functions
   run. If it overflows, other data gets damaged.
+- **Font licence (SIL OFL)**: a free licence that lets anyone use and share a
+  font, including on a website, as long as the licence file goes with it.
+- **Anti-aliasing**: the grey pixels a screen adds at letter edges to make
+  them look smooth. An e-paper with only black and white cannot show them.
+- **Pixel font (bitmap font)**: a font where each letter is drawn dot by dot
+  for one exact size, so it looks sharp on a screen with big pixels, but it
+  cannot be scaled smoothly.
+- **Hinting**: instructions that nudge a letter's strokes onto whole pixels
+  at small sizes, so they come out sharp instead of blurry.
+- **FreeType**: the free text-drawing library used by Linux, Android and many
+  devices; it turns font outlines into pixels.

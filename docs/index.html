@@ -53,8 +53,11 @@
   .meter.low > div { background: var(--warn); }
   .previews { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: .5rem; }
   .previews canvas { width: 100%; image-rendering: pixelated; background: #fff; border: 1px solid var(--line); border-radius: 4px; }
-  .crow { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; margin-bottom: .4rem; }
+  .crow { display: grid; grid-template-columns: 1fr auto; gap: .4rem; margin-bottom: .7rem; }
   .crow input { width: 100%; }
+  .crow input:first-child, .crow .lnk { grid-column: 1 / -1; }
+  @media (min-width: 640px) { .crow { grid-template-columns: 1.2fr 1fr auto; } .crow input:first-child { grid-column: auto; } }
+  .previews canvas { cursor: pointer; }
   details summary { cursor: pointer; font-size: .85rem; color: #444; }
 </style>
 </head>
@@ -101,6 +104,7 @@
     <div class="row tools" id="textopts" hidden>
       <input id="text" type="text" placeholder="Gõ chữ ở đây… (tap the picture to place it)" style="flex:1;min-width:12em">
       <select id="font">
+        <option value="noto:">Noto Sans (sharp on e-ink)</option>
         <option value="system-ui, sans-serif">Sans</option>
         <option value="Georgia, 'Times New Roman', serif">Serif</option>
         <option value="ui-monospace, Menlo, monospace">Mono</option>
@@ -129,17 +133,34 @@
 
   <section>
     <h2>Elder / child contact pages</h2>
-    <p class="muted">For someone who may get lost: the tag shows who to call. In <b>elder mode</b> the tag shows only
+    <p class="muted">For someone who may get lost: the tag shows who to contact. In <b>elder mode</b> the tag shows only
       these pages, the button goes through them and returns to page 1 after 2 minutes, and drawing mode needs a
-      5-second hold. Each phone number gets a QR code a helper can scan to call.</p>
+      5-second hold. Each contact gets a QR code a helper can scan (to call, WhatsApp, Zalo, SMS or your own link).
+      Tap a preview to fine-tune it in the drawing area.</p>
     <div class="row">
       <label>Language on the tag
         <select id="elang"><option value="vi">Tiếng Việt</option><option value="en">English</option></select></label>
+      <label>Text thickness <select id="ethick" class="thick"></select></label>
     </div>
+    <h3>Page 1 header</h3>
+    <div class="row">
+      <select id="ehead">
+        <option value="lost">I am lost · Tôi bị lạc</option>
+        <option value="assist">I need assistance · Tôi cần giúp đỡ</option>
+        <option value="contact">Please contact · Xin liên hệ</option>
+        <option value="emergency">Emergency contact · Liên hệ khẩn cấp</option>
+        <option value="custom">Type my own…</option>
+      </select>
+      <input id="eheadtxt" type="text" class="grow" placeholder="Your header, e.g. CẦN GIÚP? GỌI NGAY" hidden>
+    </div>
+    <div class="row tools"><input id="esub" type="text" class="grow" placeholder="Line under the header (empty = &quot;Please call:&quot; / &quot;Xin hãy gọi giúp:&quot;)"></div>
     <h3>Person wearing the tag</h3>
     <div class="row"><input id="ename" type="text" class="grow" placeholder="Name, e.g. Bà Nguyễn Thị Lan"></div>
-    <h3>Who to call (first one is on page 1)</h3>
+    <h3>Who to contact (first one is on page 1)</h3>
     <div id="econtacts"></div>
+    <div class="row"><label>Country code for local numbers (WhatsApp needs it)
+      <input id="ecc" type="text" value="84" style="width:4.5em"></label>
+      <label><input id="eqrlabel" type="checkbox" checked> Say under the QR what it does</label></div>
     <h3>Home address (optional)</h3>
     <textarea id="eaddr" placeholder="Số nhà, đường, phường, quận, thành phố"></textarea>
     <h3>Medical notes (optional)</h3>
@@ -147,8 +168,35 @@
     <div class="row tools"><button id="epreview">Make pages</button>
       <label><input id="eon" type="checkbox" checked> Turn elder mode on after saving</label></div>
     <div class="previews tools" id="epages"></div>
+    <div class="muted" id="ewarn"></div>
     <div class="row tools"><button id="esave" class="primary" disabled>Save contact pages to the tag</button>
       <span class="muted" id="eslots"></span></div>
+  </section>
+
+  <section>
+    <h2>Info page (fill in anything)</h2>
+    <p class="muted">A general page: a title, a big line, some text and an optional QR code. For a name card, a
+      "return to owner" note, Wi-Fi details, a link… Save it to any slot, or add it to the contact pages.</p>
+    <div class="row"><input id="gtitle" type="text" class="grow" placeholder="Title (black band; empty = none), e.g. NẾU NHẶT ĐƯỢC"></div>
+    <div class="row tools"><input id="gbig" type="text" class="grow" placeholder="Big line (optional), e.g. 0912 345 678"></div>
+    <div class="tools"><textarea id="gtext" placeholder="Text (optional; line breaks are kept), e.g. Xin gọi cho chủ nhân. Cảm ơn!"></textarea></div>
+    <div class="row tools">
+      <label>QR code <select id="gqr" class="qrtype"></select></label>
+      <input id="gqrval" type="text" class="grow" placeholder="Phone number or link for the QR">
+    </div>
+    <div class="row tools">
+      <label><input id="gqrlabel" type="checkbox" checked> Say under the QR what it does</label>
+      <label>Text thickness <select id="gthick" class="thick"></select></label>
+      <label>Align <select id="galign"><option value="left">Left</option><option value="center">Centre</option></select></label>
+    </div>
+    <div class="previews tools" id="gpage"></div>
+    <div class="muted" id="gwarn"></div>
+    <div class="row tools">
+      <label>Slot <select id="gslot"></select></label>
+      <label><input id="gcontact" type="checkbox"> Contact page (shown in elder mode)</label>
+      <button id="gsave" class="primary" disabled>Save to the tag</button>
+      <button id="gedit">Open in drawing area</button>
+    </div>
   </section>
 
   <section>
@@ -263,14 +311,27 @@ view.addEventListener('pointermove', (ev) => {
 });
 ['pointerup', 'pointercancel'].forEach((e) => view.addEventListener(e, () => { drawing = false; }));
 
-function placeText(p) {
+async function placeText(p) {
   const text = $('text').value; if (!text) { setStatus('Type some text first, then tap where it should go.'); return; }
   snapshot();
-  const px = Math.max(6, +$('fsize').value | 0);
-  wctx.fillStyle = '#000'; wctx.textBaseline = 'top';
-  wctx.font = `${$('bold').checked ? 'bold ' : ''}${px}px ${$('font').value}`;
-  text.split('\n').forEach((line, i) => wctx.fillText(line, p[0], p[1] + i * px * 1.15));
-  threshold(); redraw();
+  const px = Math.max(6, +$('fsize').value | 0), fam = $('font').value, bold = $('bold').checked;
+  const d = wctx.getImageData(0, 0, work.width, work.height);
+  if (fam.startsWith('noto:')) {
+    /* Pixel font (see "page drawing engine"): exact pixels, 8-40 px. */
+    const font = await loadBitFont(bold ? 'bold' : 'semibold');
+    text.split('\n').forEach((l, i) => bfDraw(font, px, l, p[0], p[1] + i * clampPx(px) * 1.2, d.data, work.width, work.height, 0));
+  } else {
+    /* Other fonts: drawn by the browser at 4x and reduced; black pixels only. */
+    const hi = document.createElement('canvas'); hi.width = work.width * SS; hi.height = work.height * SS;
+    const x = hi.getContext('2d', { willReadFrequently: true });
+    x.scale(SS, SS); x.fillStyle = '#fff'; x.fillRect(0, 0, work.width, work.height);
+    x.fillStyle = '#000'; x.textBaseline = 'top';
+    x.font = `${bold ? '700 ' : ''}${px}px ${fam}`;
+    text.split('\n').forEach((l, i) => x.fillText(l, p[0], p[1] + i * px * 1.15));
+    const t = reduce(hi, work.width, work.height, .4).getContext('2d').getImageData(0, 0, work.width, work.height).data;
+    for (let i = 0; i < t.length; i += 4) if (!t[i]) { d.data[i] = d.data[i + 1] = d.data[i + 2] = 0; }
+  }
+  wctx.putImageData(d, 0, 0); redraw();
 }
 
 document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => {
@@ -345,6 +406,7 @@ function buttons() {
   ['setpw', 'setslide', 'elderon', 'elderoff'].forEach((id) => $(id).disabled = !on);
   $('rmpw').disabled = !(on && st.pwSet);
   $('esave').disabled = !(on && contactPages.length > 0);
+  $('gsave').disabled = !(on && !!infoPage);
 }
 $('load').onclick = () => {
   if (selected === null) return setStatus('Select a slot first.');
@@ -579,31 +641,161 @@ $('elderoff').onclick = () => busy('Turning elder mode off…', async () => {
   await command(`ELDER(0,${st.elderMask})`); setStatus('Elder mode is off. The contact pages are kept.');
 });
 
-/* ---------- elder / child contact pages ---------- */
-const TXT = {
-  vi: { lost: 'TÔI BỊ LẠC', call: 'Xin hãy gọi giúp:', more: 'NGƯỜI THÂN KHÁC', addr: 'ĐỊA CHỈ NHÀ', med: 'THÔNG TIN Y TẾ',
-        name: 'Tên', scan: 'Quét mã để gọi' },
-  en: { lost: 'I AM LOST', call: 'Please call:', more: 'OTHER CONTACTS', addr: 'HOME ADDRESS', med: 'MEDICAL INFO',
-        name: 'Name', scan: 'Scan to call' },
-};
-const FORM_KEY = 'kc-elder-form';
-function contactRow(i) {
-  return `<div class="crow"><input id="cn${i}" type="text" placeholder="${i ? 'Another relative' : 'Main contact'}, e.g. Con trai - Minh">
-          <input id="cp${i}" type="tel" placeholder="Phone, e.g. 0912 345 678"></div>`;
-}
-$('econtacts').innerHTML = [0, 1, 2].map(contactRow).join('');
-const formIds = ['elang', 'ename', 'eaddr', 'emed', 'cn0', 'cp0', 'cn1', 'cp1', 'cn2', 'cp2'];
-try { const f = JSON.parse(localStorage.getItem(FORM_KEY) || '{}'); formIds.forEach((id) => { if (f[id] !== undefined) $(id).value = f[id]; }); } catch (e) {}
-formIds.forEach((id) => $(id).addEventListener('input', () => {
-  const f = {}; formIds.forEach((k) => f[k] = $(k).value); localStorage.setItem(FORM_KEY, JSON.stringify(f));
-}));
+/* ---------- page drawing engine (contact pages, info pages, text tool) ----------
+ * Text uses pixel ("bitmap") fonts made by tools/make_webfont.py: Noto Sans,
+ * each letter drawn once per pixel size by FreeType with hinting and cut to
+ * black/white, the way CrossPoint Reader makes its e-ink fonts. The page
+ * copies those exact pixels, so letters keep their holes and gaps at small
+ * sizes and look the same on every phone. (Browser text has grey edges; any
+ * black/white cut of it either fills holes or breaks strokes.)
+ *
+ * The layout code below talks to a canvas-like object (`pg.x`): fillRect for
+ * black bands goes to a 4x canvas (reduced at the end), while font /
+ * measureText / fillText are answered from the bitmap font and recorded, then
+ * stamped onto the finished page. QR codes are added last at exact pixels. */
+const SS = 4;
+const THICK = [['normal', 'Normal (Bold)', 'bold'], ['heavy', 'Heavy (ExtraBold)', 'extrabold'], ['thin', 'Light (SemiBold)', 'semibold']];
+document.querySelectorAll('select.thick').forEach((sel) => THICK.forEach(([v, t]) => sel.add(new Option(t, v))));
+const weightOf = (id) => (THICK.find((t) => t[0] === $(id).value) || THICK[0])[2];
 
-function newPage() {
-  const c = document.createElement('canvas'); c.width = H; c.height = W;
-  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, H, W); x.fillStyle = '#000'; x.textBaseline = 'top';
-  return [c, x];
+/* --- bitmap fonts (.kcbf, format in tools/make_webfont.py) --- */
+const BF_MIN = 8, BF_MAX = 40;
+const bitFonts = {};                  // file weight -> Promise<{ px -> { asc, desc, glyphs: Map } }>
+/* Heavier weights fill the holes of small letters (tools/findmy/test_webfont.py
+ * found ExtraBold "e" closed at 10-13 px, Bold "a" at 8 px), so each weight
+ * steps down at small sizes: ExtraBold -> Bold below 14 px, Bold -> SemiBold
+ * below 9 px. */
+const STEP_DOWN = { extrabold: [14, 'bold'], bold: [9, 'semibold'] };
+function weightAt(weight, px) {
+  while (STEP_DOWN[weight] && px < STEP_DOWN[weight][0]) weight = STEP_DOWN[weight][1];
+  return weight;
 }
-function font(px, bold = true) { return `${bold ? 'bold ' : ''}${px}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`; }
+/* Returns { px -> size data } for a weight, with the step-downs applied. */
+async function loadBitFont(weight) {
+  const need = new Set(); for (let px = BF_MIN; px <= BF_MAX; px++) need.add(weightAt(weight, px));
+  const files = {}; for (const w of need) files[w] = await loadBitFile(w);
+  const out = {}; for (let px = BF_MIN; px <= BF_MAX; px++) out[px] = files[weightAt(weight, px)][px];
+  return out;
+}
+function loadBitFile(weight) {
+  if (!bitFonts[weight]) bitFonts[weight] = fetch(`fonts/noto-sans-${weight}.kcbf`).then((r) => {
+    if (!r.ok) throw new Error(`font ${weight}: HTTP ${r.status}`); return r.arrayBuffer();
+  }).then((buf) => {
+    const v = new DataView(buf), u8 = new Uint8Array(buf);
+    if (String.fromCharCode(...u8.slice(0, 4)) !== 'KCBF' || u8[4] !== 1) throw new Error('bad font file');
+    const sizes = {}; let o = 6;
+    for (let s = u8[5]; s > 0; s--) {
+      const px = u8[o], asc = u8[o + 1], desc = u8[o + 2], n = v.getUint16(o + 3, true); o += 5;
+      const glyphs = new Map();
+      for (let i = 0; i < n; i++) {
+        const cp = u8[o] | (u8[o + 1] << 8) | (u8[o + 2] << 16);
+        const w = u8[o + 3], h = u8[o + 4], left = v.getInt8(o + 5), top = v.getInt8(o + 6), adv = u8[o + 7];
+        const len = (w * h + 7) >> 3; o += 8;
+        glyphs.set(cp, { w, h, left, top, adv, bits: u8.subarray(o, o + len) }); o += len;
+      }
+      sizes[px] = { asc, desc, glyphs };
+    }
+    return sizes;
+  });
+  return bitFonts[weight];
+}
+/* A letter the font lacks (emoji, Chinese…): drawn by the browser at 4x and cut,
+ * so it still shows, just less crisply. */
+const fallbackCache = new Map();
+function fallbackGlyph(ch, px) {
+  const key = ch + '@' + px; if (fallbackCache.has(key)) return fallbackCache.get(key);
+  const box = px * 2, hi = document.createElement('canvas'); hi.width = hi.height = box * SS;
+  const x = hi.getContext('2d', { willReadFrequently: true });
+  x.scale(SS, SS); x.fillStyle = '#fff'; x.fillRect(0, 0, box, box); x.fillStyle = '#000';
+  x.font = `700 ${px}px system-ui, sans-serif`; x.textBaseline = 'alphabetic';
+  const base = Math.round(px * 1.3), adv = Math.max(1, Math.round(x.measureText(ch).width));
+  x.fillText(ch, px * .25, base);
+  const d = reduce(hi, box, box, .4).getContext('2d').getImageData(0, 0, box, box).data;
+  let x0 = box, y0 = box, x1 = -1, y1 = -1;
+  for (let j = 0; j < box; j++) for (let i = 0; i < box; i++) if (!d[4 * (j * box + i)]) { x0 = Math.min(x0, i); x1 = Math.max(x1, i); y0 = Math.min(y0, j); y1 = Math.max(y1, j); }
+  let g = { w: 0, h: 0, left: 0, top: 0, adv, bits: new Uint8Array(0) };
+  if (x1 >= 0) {
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, bits = new Uint8Array((w * h + 7) >> 3);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (!d[4 * ((y0 + j) * box + x0 + i)]) { const k = j * w + i; bits[k >> 3] |= 0x80 >> (k & 7); }
+    g = { w, h, left: x0 - Math.round(px * .25), top: base - y0, adv, bits };
+  }
+  fallbackCache.set(key, g); return g;
+}
+const clampPx = (px) => Math.max(BF_MIN, Math.min(BF_MAX, Math.round(px)));
+function bfGlyph(f, ch, px) { return f.glyphs.get(ch.codePointAt(0)) || fallbackGlyph(ch, px); }
+function bfWidth(font, px, text) {
+  const f = font[clampPx(px)]; let w = 0;
+  for (const ch of String(text).normalize('NFC')) w += bfGlyph(f, ch, clampPx(px)).adv;
+  return w;
+}
+/* Stamp text into ImageData-like RGBA `d` (width dw): (left, top) is the top of
+ * the line; the baseline sits 0.93 em lower (room for Vietnamese marks on
+ * capitals). value 0 = black, 255 = white. */
+function bfDraw(font, px, text, left, top, d, dw, dh, value) {
+  px = clampPx(px); const f = font[px];
+  let pen = Math.round(left); const base = Math.round(top) + Math.round(px * .93);
+  for (const ch of String(text).normalize('NFC')) {
+    const g = bfGlyph(f, ch, px);
+    for (let j = 0; j < g.h; j++) for (let i = 0; i < g.w; i++) {
+      const k = j * g.w + i; if (!(g.bits[k >> 3] & (0x80 >> (k & 7)))) continue;
+      const x = pen + g.left + i, y = base - g.top + j;
+      if (x < 0 || y < 0 || x >= dw || y >= dh) continue;
+      const p = 4 * (y * dw + x); d[p] = d[p + 1] = d[p + 2] = value; d[p + 3] = 255;
+    }
+    pen += g.adv;
+  }
+}
+
+/* Canvas-like object for the layout code. */
+function textCtx(hiCtx, font, ops) {
+  let px = 12, fill = '#000';
+  return {
+    get font() { return `${px}px`; },
+    set font(s) { const m = /(\d+(?:\.\d+)?)px/.exec(s); if (m) px = clampPx(+m[1]); },
+    get fillStyle() { return fill; },
+    set fillStyle(c) { fill = c; hiCtx.fillStyle = c; },
+    set textBaseline(v) {},
+    fillRect: (...a) => hiCtx.fillRect(...a),
+    measureText: (t) => ({ width: bfWidth(font, px, t) }),
+    fillText: (t, left, top) => ops.push({ t, px, left, top, white: /^#fff/i.test(fill) }),
+  };
+}
+function font(px) { return `${px}px`; }          // what the layout code sets as x.font
+function newPage(font) {                       // font: from await loadBitFont(weight)
+  const hi = document.createElement('canvas'); hi.width = H * SS; hi.height = W * SS;
+  const hx = hi.getContext('2d', { willReadFrequently: true });
+  hx.scale(SS, SS); hx.fillStyle = '#fff'; hx.fillRect(0, 0, H, W); hx.fillStyle = '#000';
+  const ops = [];
+  return { hi, font, ops, x: textCtx(hx, font, ops), bands: [], qrs: [] };
+}
+function band(pg, left, top, w, h) {           // black band for white text
+  pg.x.fillStyle = '#000'; pg.x.fillRect(left, top, w, h); pg.x.fillStyle = '#fff'; pg.bands.push([left, top, w, h]);
+}
+function reduce(hi, w, h, cover, bands = []) {   // 4x canvas -> 1x black/white canvas
+  const out = document.createElement('canvas'); out.width = w; out.height = h;
+  const o = out.getContext('2d'), src = hi.getContext('2d').getImageData(0, 0, w * SS, h * SS).data, d = o.createImageData(w, h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    let sum = 0;
+    for (let b = 0; b < SS; b++) for (let a = 0; a < SS; a++) sum += src[4 * ((j * SS + b) * w * SS + i * SS + a)];
+    const ink = 1 - sum / (SS * SS * 255);
+    const inBand = bands.some(([l, t, bw, bh]) => i >= l && i < l + bw && j >= t && j < t + bh);
+    const black = inBand ? (1 - ink) < cover : ink >= cover;
+    const k = 4 * (j * w + i); d.data[k] = d.data[k + 1] = d.data[k + 2] = black ? 0 : 255; d.data[k + 3] = 255;
+  }
+  o.putImageData(d, 0, 0); return out;
+}
+function finishPage(pg) {
+  const out = reduce(pg.hi, H, W, .5, pg.bands), o = out.getContext('2d');
+  const img = o.getImageData(0, 0, H, W);
+  for (const op of pg.ops) bfDraw(pg.font, op.px, op.t, op.left, op.top, img.data, H, W, op.white ? 255 : 0);
+  o.putImageData(img, 0, 0);
+  for (const q of pg.qrs) {
+    o.fillStyle = '#fff'; o.fillRect(q.left, q.top, q.size, q.size); o.fillStyle = '#000';
+    for (let r = 0; r < q.n; r++) for (let c = 0; c < q.n; c++)
+      if (q.qr.isDark(r, c)) o.fillRect(q.left + (c + 1) * q.scale, q.top + (r + 1) * q.scale, q.scale, q.scale);
+  }
+  return out;
+}
 /* Word-wrap text into lines no wider than maxW at the context's current font. */
 function wrap(x, text, maxW) {
   const out = [];
@@ -618,92 +810,193 @@ function wrap(x, text, maxW) {
   return out;
 }
 /* Largest font (between lo and hi px) at which text fits the box. */
-function fitText(x, text, maxW, maxH, hi, lo = 11, bold = true) {
+function fitText(x, text, maxW, maxH, hi, lo = 10) {
   for (let px = hi; px >= lo; px--) {
-    x.font = font(px, bold);
+    x.font = font(px);
     const lines = wrap(x, text, maxW);
     if (lines.length * px * 1.15 <= maxH && lines.every((l) => x.measureText(l).width <= maxW)) return [px, lines];
   }
-  x.font = font(lo, bold); return [lo, wrap(x, text, maxW)];
+  x.font = font(lo); return [lo, wrap(x, text, maxW)];
 }
 /* One line of text, shrunk until it fits maxW (never wrapped, never cut). */
-function fitLine(x, text, maxW, hi, lo = 8, bold = true) {
+function fitLine(x, text, maxW, hi, lo = 8) {
   let px = hi;
-  for (; px > lo; px--) { x.font = font(px, bold); if (x.measureText(text).width <= maxW) break; }
-  x.font = font(px, bold); return px;
+  for (; px > lo; px--) { x.font = font(px); if (x.measureText(text).width <= maxW) break; }
+  x.font = font(px); return px;
 }
-function line(x, text, maxW, hi, lo, left, top, bold = true) { const px = fitLine(x, text, maxW, hi, lo, bold); x.fillText(text, left, top); return px; }
-function drawLines(x, lines, px, left, top) { lines.forEach((l, i) => x.fillText(l, left, top + i * px * 1.15)); }
-function header(x, text) {             // white text on a black band
-  x.fillStyle = '#000'; x.fillRect(0, 0, H, 20);
-  x.fillStyle = '#fff'; x.font = font(15); x.fillText(text, 5, 3); x.fillStyle = '#000';
+function line(x, text, maxW, hi, lo, left, top, align = 'left') {
+  const px = fitLine(x, text, maxW, hi, lo);
+  const w = x.measureText(text).width;
+  x.fillText(text, align === 'center' ? left + (maxW - w) / 2 : left, top); return px;
 }
-/* QR (tel: link) at the right edge, full height. Returns its width. */
-function drawQR(x, data) {
-  const q = qrcode(0, 'M'); q.addData(data); q.make();
-  const n = q.getModuleCount(), scale = Math.floor((W - 4) / (n + 2)), size = (n + 2) * scale;
-  const left = H - size, top = Math.floor((W - size) / 2);
-  x.fillStyle = '#fff'; x.fillRect(left, top, size, size); x.fillStyle = '#000';
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++)
-    if (q.isDark(r, c)) x.fillRect(left + (c + 1) * scale, top + (r + 1) * scale, scale, scale);
-  return size;
+/* Text that should stay readable: one line if it fits at >= minOne px,
+ * otherwise wrapped onto up to maxLines lines. Returns the height used. */
+function block(x, text, maxW, hi, minOne, left, top, maxLines = 2) {
+  if (fitLine(x, text, maxW, hi, minOne) > minOne || x.measureText(text).width <= maxW) {
+    x.fillText(text, left, top); return parseInt(x.font.split('px')[0].split(' ').pop()) * 1.15;
+  }
+  const [px, l] = fitText(x, text, maxW, maxLines * hi * 1.15, hi, 8);
+  const shown = l.slice(0, maxLines); drawLines(x, shown, px, left, top); return shown.length * px * 1.15;
 }
-const telOf = (p) => 'tel:' + p.replace(/[^\d+]/g, '');
+function drawLines(x, lines, px, left, top, maxW = 0, align = 'left') {
+  lines.forEach((l, i) => x.fillText(l, align === 'center' ? left + (maxW - x.measureText(l).width) / 2 : left, top + i * px * 1.15));
+}
+
+/* ---------- QR codes: call / WhatsApp / Zalo / SMS / link ---------- */
+const QR_TYPES = [['call', 'Call'], ['whatsapp', 'WhatsApp'], ['zalo', 'Zalo'], ['sms', 'SMS'],
+                  ['link', 'Own link'], ['text', 'Plain text'], ['none', 'No QR']];
+const QR_LABEL = {
+  vi: { call: 'Quét để gọi', whatsapp: 'WhatsApp', zalo: 'Zalo', sms: 'Quét để nhắn', link: 'Quét mã', text: 'Quét mã' },
+  en: { call: 'Scan to call', whatsapp: 'WhatsApp', zalo: 'Zalo', sms: 'Scan to text', link: 'Scan me', text: 'Scan me' },
+};
+function fillQrSelect(sel, withText) { QR_TYPES.forEach(([v, t]) => { if (v !== 'text' || withText) sel.add(new Option(t, v)); }); }
+/* Phone number in international form, digits only (for wa.me). */
+function intl(phone, cc) {
+  const s = phone.replace(/[^\d+]/g, '');
+  if (s.startsWith('+')) return s.slice(1);
+  if (s.startsWith('00')) return s.slice(2);
+  if (s.startsWith('0') && cc) return cc.replace(/\D/g, '') + s.slice(1);
+  return s;
+}
+/* What goes into the QR. Returns [data, warning]. */
+function qrPayload(type, phone, link, cc) {
+  const tel = phone.replace(/[^\d+]/g, '');
+  switch (type) {
+    case 'call': return tel ? ['tel:' + tel, ''] : [null, 'no phone number for the QR'];
+    case 'sms': return tel ? ['sms:' + tel, ''] : [null, 'no phone number for the QR'];
+    case 'whatsapp': {
+      if (!tel) return [null, 'no phone number for the QR'];
+      const n = intl(phone, cc);
+      return ['https://wa.me/' + n, /^0/.test(tel) && !cc ? 'WhatsApp needs a country code (+84 …)' : ''];
+    }
+    case 'zalo': return tel ? ['https://zalo.me/' + tel.replace('+', ''), ''] : [null, 'no phone number for the QR'];
+    case 'link': {
+      let l = link.trim(); if (!l) return [null, 'no link for the QR'];
+      if (!/^[a-z][a-z0-9+.-]*:/i.test(l) && /\./.test(l)) l = 'https://' + l;
+      return [l, ''];
+    }
+    case 'text': return link.trim() ? [link.trim(), ''] : [null, 'no text for the QR'];
+    default: return [null, ''];
+  }
+}
+/* QR at the right edge, full height, optional label under it. Returns
+ * [width taken, warning]. */
+function drawQR(pg, data, label) {
+  const labelH = label ? 12 : 0;
+  let q = null, n = 0, scale = 0;
+  for (const ecc of ['M', 'L']) {
+    q = qrcode(0, ecc); q.addData(data); q.make();
+    n = q.getModuleCount(); scale = Math.floor((W - 2 - labelH) / (n + 2));
+    if (scale >= 3) break;
+  }
+  if (scale < 1) return [0, 'the QR content is too long for this screen'];
+  const size = (n + 2) * scale, left = H - size, top = Math.max(0, Math.floor((W - labelH - size) / 2));
+  pg.x.fillStyle = '#fff'; pg.x.fillRect(left, 0, size, W); pg.x.fillStyle = '#000';
+  pg.qrs.push({ qr: q, n, scale, size, left, top });
+  if (label) line(pg.x, label, size, 10, 7, left, top + size, 'center');
+  return [size, scale < 3 ? 'the QR is long, so its dots are small: test that it scans, or use a shorter link' : ''];
+}
+
+/* ---------- elder / child contact pages ---------- */
+const TXT = {
+  vi: { lost: 'TÔI BỊ LẠC', assist: 'TÔI CẦN GIÚP ĐỠ', contact: 'XIN LIÊN HỆ', emergency: 'LIÊN HỆ KHẨN CẤP',
+        call: 'Xin hãy gọi giúp:', more: 'NGƯỜI THÂN', addr: 'ĐỊA CHỈ NHÀ', med: 'THÔNG TIN Y TẾ', name: 'Tên' },
+  en: { lost: 'I AM LOST', assist: 'I NEED ASSISTANCE', contact: 'PLEASE CONTACT', emergency: 'EMERGENCY CONTACT',
+        call: 'Please call:', more: 'ALSO CONTACT', addr: 'HOME ADDRESS', med: 'MEDICAL INFO', name: 'Name' },
+};
+const FORM_KEY = 'kc-elder-form', INFO_KEY = 'kc-info-form';
+function contactRow(i) {
+  return `<div class="crow"><input id="cn${i}" type="text" placeholder="${i ? 'Another person' : 'Main contact'}, e.g. Con trai - Minh">
+          <input id="cp${i}" type="tel" placeholder="Phone, e.g. 0912 345 678">
+          <select id="cq${i}" title="What the QR code does"></select>
+          <input id="cl${i}" class="lnk" type="text" placeholder="Link for the QR, e.g. https://t.me/username" hidden></div>`;
+}
+$('econtacts').innerHTML = [0, 1, 2].map(contactRow).join('');
+[0, 1, 2].forEach((i) => { fillQrSelect($(`cq${i}`), false); $(`cq${i}`).onchange = () => { $(`cl${i}`).hidden = $(`cq${i}`).value !== 'link'; }; });
+fillQrSelect($('gqr'), true); $('gqr').value = 'none';
+for (let s = 0; s < SLOTS; s++) $('gslot').add(new Option(String(s + 1), String(s)));
+
+function persist(key, ids) {
+  try { const f = JSON.parse(localStorage.getItem(key) || '{}');
+        ids.forEach((id) => { if (f[id] === undefined) return; if ($(id).type === 'checkbox') $(id).checked = f[id]; else $(id).value = f[id]; }); } catch (e) {}
+  const save = () => { const f = {}; ids.forEach((k) => f[k] = $(k).type === 'checkbox' ? $(k).checked : $(k).value); localStorage.setItem(key, JSON.stringify(f)); };
+  ids.forEach((id) => { $(id).addEventListener('input', save); $(id).addEventListener('change', save); });
+}
+persist(FORM_KEY, ['elang', 'ethick', 'ehead', 'eheadtxt', 'esub', 'ename', 'eaddr', 'emed', 'ecc', 'eqrlabel',
+                   'cn0', 'cp0', 'cq0', 'cl0', 'cn1', 'cp1', 'cq1', 'cl1', 'cn2', 'cp2', 'cq2', 'cl2']);
+persist(INFO_KEY, ['gtitle', 'gbig', 'gtext', 'gqr', 'gqrval', 'gqrlabel', 'gthick', 'galign', 'gslot', 'gcontact']);
+[0, 1, 2].forEach((i) => { $(`cl${i}`).hidden = $(`cq${i}`).value !== 'link'; });
+const syncHead = () => { $('eheadtxt').hidden = $('ehead').value !== 'custom'; };
+$('ehead').onchange = syncHead; syncHead();
+
+function editInDraw(c) {
+  snapshot(); wctx.drawImage(c, 0, 0); threshold(); redraw();
+  $('view').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  setStatus('Page copied to the drawing area: edit it, then save it to a slot.');
+}
+function showPreviews(box, pages) {
+  box.innerHTML = '';
+  pages.forEach((c) => { c.title = 'Tap to edit in the drawing area'; c.onclick = () => editInDraw(c); box.append(c); });
+}
 
 let contactPages = [];          // canvases
-function makeContactPages() {
-  const T = TXT[$('elang').value], name = $('ename').value.trim();
-  const contacts = [0, 1, 2].map((i) => ({ who: $(`cn${i}`).value.trim(), phone: $(`cp${i}`).value.trim() })).filter((c) => c.phone);
-  const pages = [];
-  if (contacts.length) {
-    /* Page 1: I am lost, please call <main contact>, QR to call. */
-    const [c, x] = newPage(), main = contacts[0];
-    const qw = drawQR(x, telOf(main.phone)), tw = H - qw - 6;
-    x.fillStyle = '#000'; x.fillRect(0, 0, tw + 2, 22);
-    x.fillStyle = '#fff'; line(x, T.lost, tw - 6, 18, 10, 4, 3); x.fillStyle = '#000';
-    x.font = font(12); x.fillText(T.call, 4, 25);
-    line(x, main.who, tw - 4, 14, 9, 4, 38);
-    line(x, main.phone, tw - 4, 26, 12, 4, 55);
-    if (name) {          /* below the number: one line if it fits, else two */
-      const [px, l] = fitText(x, `${T.name}: ${name}`, tw - 4, W - 82, 14, 9);
-      const shown = l.slice(0, Math.max(1, Math.floor((W - 82) / (px * 1.15))));
-      drawLines(x, shown, px, 4, W - shown.length * px * 1.15);
+async function makeContactPages() {
+  const font = await loadBitFont(weightOf('ethick'));
+  const lang = $('elang').value, T = TXT[lang], L = QR_LABEL[lang];
+  const name = $('ename').value.trim(), cc = $('ecc').value.trim(), withLabel = $('eqrlabel').checked;
+  const head = $('ehead').value === 'custom' ? ($('eheadtxt').value.trim() || T.lost) : T[$('ehead').value];
+  const sub = $('esub').value.trim() || T.call;
+  const contacts = [0, 1, 2].map((i) => ({ who: $(`cn${i}`).value.trim(), phone: $(`cp${i}`).value.trim(),
+                                            qr: $(`cq${i}`).value, link: $(`cl${i}`).value }))
+                            .filter((c) => c.phone || (c.qr === 'link' && c.link.trim()));
+  const pages = [], warns = [];
+  const qrFor = (pg, ct, who) => {
+    const [data, w1] = qrPayload(ct.qr, ct.phone, ct.link, cc);
+    if (w1) warns.push(`${who}: ${w1}`);
+    if (!data) return 0;
+    const [size, w2] = drawQR(pg, data, withLabel ? L[ct.qr] : '');
+    if (w2) warns.push(`${who}: ${w2}`);
+    return size;
+  };
+  contacts.forEach((ct, i) => {
+    /* Page 1: header, "please call", the main contact. Pages 2-3: one more
+     * contact each, with its own QR. */
+    const pg = newPage(font), x = pg.x;
+    const qw = qrFor(pg, ct, ct.who || `contact ${i + 1}`), tw = H - qw - (qw ? 6 : 4);
+    band(pg, 0, 0, tw + 2, 22); line(x, i ? T.more : head, tw - 6, 17, 9, 4, 3); x.fillStyle = '#000';
+    let y = 25;
+    if (!i) { line(x, sub, tw - 4, 12, 8, 4, y); y += 14; }
+    if (ct.who) { y += block(x, ct.who, tw - 4, i ? 15 : 13, 11, 4, y) + (i ? 4 : 2); }
+    if (ct.phone) { const px = line(x, ct.phone, tw - 4, 26, 11, 4, y); y += px * 1.15 + 2; }
+    if (!i && name) {          /* the wearer, at the bottom: one line if it fits, else two */
+      const room = W - y;
+      if (room >= 11) {
+        const [px, l] = fitText(x, `${T.name}: ${name}`, tw - 4, room, 13, 9);
+        const shown = l.slice(0, Math.max(1, Math.floor(room / (px * 1.15))));
+        drawLines(x, shown, px, 4, W - shown.length * px * 1.15);
+      }
     }
-    pages.push(c);
-  }
-  if (contacts.length > 1) {
-    /* Page 2: the other relatives; QR for the second one. */
-    const [c, x] = newPage();
-    const qw = drawQR(x, telOf(contacts[1].phone)), tw = H - qw - 6;
-    x.fillStyle = '#000'; x.fillRect(0, 0, tw + 2, 20); x.fillStyle = '#fff';
-    line(x, T.more, tw - 6, 15, 9, 4, 3); x.fillStyle = '#000';
-    const rest = contacts.slice(1), rowH = Math.floor((W - 24) / rest.length);
-    rest.forEach((ct, i) => {
-      const top = 24 + i * rowH;
-      line(x, ct.who, tw - 4, Math.min(13, Math.floor(rowH * .35)), 8, 4, top, false);
-      line(x, ct.phone, tw - 4, Math.min(22, Math.floor(rowH * .5)), 10, 4, top + rowH * .42);
-    });
-    pages.push(c);
-  }
+    pages.push(finishPage(pg));
+  });
   for (const [title, id] of [[T.addr, 'eaddr'], [T.med, 'emed']]) {
     const text = $(id).value.trim(); if (!text) continue;
-    const [c, x] = newPage(); header(x, title);
+    const pg = newPage(font), x = pg.x;
+    band(pg, 0, 0, H, 21); line(x, title, H - 10, 15, 9, 5, 3); x.fillStyle = '#000';
     const [px, l] = fitText(x, text, H - 10, W - 26, 24, 10);
     drawLines(x, l, px, 5, 24);
-    pages.push(c);
+    pages.push(finishPage(pg));
   }
-  pages.forEach((c) => thresholdCtx(c.getContext('2d'), H, W));
-  return pages.slice(0, 4);
+  $('ewarn').textContent = warns.length ? '⚠ ' + warns.join(' · ') : '';
+  return pages.slice(0, 6);
 }
-/* Contact pages go in the top slots: 1 page -> slot 16, 4 pages -> slots 13-16. */
+/* Contact pages go in the top slots: 1 page -> slot 16, 5 pages -> slots 12-16. */
 const contactSlots = (n) => Array.from({ length: n }, (_, i) => SLOTS - n + i);
-$('epreview').onclick = () => {
-  contactPages = makeContactPages();
-  const box = $('epages'); box.innerHTML = '';
-  contactPages.forEach((c) => box.append(c));
+$('epreview').onclick = async () => {
+  contactPages = await makeContactPages();
+  showPreviews($('epages'), contactPages);
   $('eslots').textContent = contactPages.length
     ? `${contactPages.length} page(s) → slots ${contactSlots(contactPages.length).map((s) => s + 1).join(', ')}`
-    : 'Add at least one phone number.';
+    : 'Add at least one phone number (or a link).';
   buttons();
 };
 $('esave').onclick = () => busy('Saving the contact pages…', async () => {
@@ -722,6 +1015,51 @@ $('esave').onclick = () => busy('Saving the contact pages…', async () => {
   await command(`ELDER(${$('eon').checked ? 1 : 0},${newMask})`);
   setStatus(`Contact pages saved. Elder mode is ${$('eon').checked ? 'on' : 'off'}.`);
 });
+
+/* ---------- info page (general) ---------- */
+let infoPage = null;
+async function makeInfoPage() {
+  const pg = newPage(await loadBitFont(weightOf('gthick'))), x = pg.x, L = QR_LABEL[$('elang').value], warns = [];
+  const title = $('gtitle').value.trim(), big = $('gbig').value.trim(), text = $('gtext').value.trim();
+  const align = $('galign').value, type = $('gqr').value;
+  let qw = 0;
+  if (type !== 'none') {
+    const v = $('gqrval').value;
+    const [data, w1] = qrPayload(type, v, v, $('ecc').value.trim());
+    if (w1) warns.push(w1);
+    if (data) { const [size, w2] = drawQR(pg, data, $('gqrlabel').checked ? L[type] : ''); qw = size; if (w2) warns.push(w2); }
+  }
+  const tw = H - qw - (qw ? 6 : 4) - 4;            // text width, 4 px left margin
+  let y = 3;
+  if (title) { band(pg, 0, 0, tw + 6, 22); line(x, title, tw - 2, 17, 9, 4, 3, align === 'center' ? 'center' : 'left'); x.fillStyle = '#000'; y = 26; }
+  if (big) {
+    const room = W - y - (text ? 22 : 2);
+    const px = line(x, big, tw, Math.min(30, Math.max(12, Math.floor(room / 1.15))), 11, 4, y, align);
+    y += px * 1.15 + 3;
+  }
+  if (text) { const [px, l] = fitText(x, text, tw, W - y - 2, 22, 9); drawLines(x, l, px, 4, y, tw, align); }
+  $('gwarn').textContent = warns.length ? '⚠ ' + warns.join(' · ') : '';
+  infoPage = finishPage(pg);
+  showPreviews($('gpage'), [infoPage]);
+  buttons();
+}
+let infoTimer = 0;
+['gtitle', 'gbig', 'gtext', 'gqr', 'gqrval', 'gqrlabel', 'gthick', 'galign', 'elang', 'ecc'].forEach((id) =>
+  $(id).addEventListener(id === 'gqr' || id === 'gthick' || id === 'galign' || id === 'gqrlabel' || id === 'elang' ? 'change' : 'input',
+    () => { clearTimeout(infoTimer); infoTimer = setTimeout(makeInfoPage, 250); }));
+$('gedit').onclick = async () => { if (!infoPage) await makeInfoPage(); editInDraw(infoPage); };
+$('gsave').onclick = () => busy('Saving the info page…', async () => {
+  const slot = +$('gslot').value, contact = $('gcontact').checked;
+  if ((st.mask >> slot & 1) && !confirm(`Slot ${slot + 1} already holds a page. Replace it?`)) return;
+  await makeInfoPage();
+  await uploadFrame(packCanvas(infoPage));
+  await command(`PAGE_SAVE(${slot})`);
+  saveThumb(slot, infoPage);
+  const mask = contact ? (st.elderMask | (1 << slot)) : (st.elderMask & ~(1 << slot));
+  if (mask !== st.elderMask) await command(`ELDER(${st.elder ? 1 : 0},${mask})`);
+  setStatus(`Info page saved to slot ${slot + 1}${contact ? ' as a contact page' : ''}.`);
+});
+makeInfoPage();
 
 resize(W, H);
 buttons();
