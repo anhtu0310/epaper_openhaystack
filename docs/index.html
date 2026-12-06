@@ -124,17 +124,20 @@
       <button id="show" disabled>Show on tag</button>
       <button id="load">Edit thumbnail</button>
       <button id="del" disabled>Delete</button>
+      <button id="home" disabled title="Needs tag firmware 2.1">Make home page</button>
       <button id="showstatus" disabled>Show status screen</button>
     </div>
     <p class="muted">The tag cannot send pictures back, so thumbnails are the copies this browser saved.
       A short press on the tag's button goes through the pages, then the status screen.
-      Dashed slots (☎) hold the elder/child contact pages.</p>
+      Dashed slots (☎) hold the elder/child contact pages; slots 11-16 are kept for them.
+      The <b>home page</b> (⌂) is shown first and the button goes round from it; normal mode and
+      elder mode each have their own. Without one, the lowest slot comes first.</p>
   </section>
 
   <section>
     <h2>Elder / child contact pages</h2>
     <p class="muted">For someone who may get lost: the tag shows who to contact. In <b>elder mode</b> the tag shows only
-      these pages, the button goes through them and returns to page 1 after 2 minutes, and drawing mode needs a
+      these pages, the button goes through them and returns to the first one (the home page) after 2 minutes, and drawing mode needs a
       5-second hold. Each contact gets a QR code a helper can scan (to call, WhatsApp, Zalo, SMS or your own link).
       Tap a preview to fine-tune it in the drawing area.</p>
     <div class="row">
@@ -194,7 +197,7 @@
     <div class="previews tools" id="gpage"></div>
     <div class="muted" id="gwarn"></div>
     <div class="row tools">
-      <label>Slot <select id="gslot"></select></label>
+      <label>Slot <select id="gslot" title="Slots 11-16 are kept for the contact pages"></select></label>
       <label><input id="gcontact" type="checkbox"> Contact page (shown in elder mode)</label>
       <button id="gsave" class="primary" disabled>Save to the tag</button>
       <button id="gedit">Open in drawing area</button>
@@ -224,7 +227,8 @@
       </select>
       <button id="setslide" disabled>Apply</button>
     </div>
-    <p class="muted">Changes to the next picture on its own. Each change is one screen refresh (about 4 s of panel power).</p>
+    <p class="muted">Changes to the next picture on its own. Each change is one screen refresh (about 4 s of panel power).
+      In elder mode there is no slideshow (tag firmware 2.1): the home page stays on the screen.</p>
     <h3>Elder mode</h3>
     <div class="row">
       <button id="elderon" disabled>Turn on</button>
@@ -394,7 +398,8 @@ function renderPages() {
     const c = document.createElement('canvas'); c.width = H; c.height = W;
     const t = thumb(s);
     if (t && (mask >> s & 1)) { const im = new Image(); im.onload = () => c.getContext('2d').drawImage(im, 0, 0); im.src = t; }
-    el.append(c, document.createTextNode(`${s + 1}${emask >> s & 1 ? ' ☎' : ''}${mask >> s & 1 ? '' : ' · empty'}`));
+    const isHome = st && st.home && st.home[emask >> s & 1] === s && (mask >> s & 1);
+    el.append(c, document.createTextNode(`${s + 1}${emask >> s & 1 ? ' ☎' : ''}${isHome ? ' ⌂' : ''}${mask >> s & 1 ? '' : ' · empty'}`));
     el.onclick = () => { selected = s; renderPages(); buttons(); };
     box.append(el);
   }
@@ -404,6 +409,11 @@ function buttons() {
   $('save').disabled = !(on && selected !== null);
   $('show').disabled = !(on && used);
   $('del').disabled = !(on && used);
+  const hm = selected !== null && st && st.home ? (st.elderMask >> selected & 1) : 0;
+  const isHome = !!(st && st.home && selected !== null && st.home[hm] === selected);
+  $('home').disabled = !(on && used && st.home);
+  $('home').textContent = isHome ? 'Clear home page' : 'Make home page';
+  $('home').title = st && !st.home ? 'Needs tag firmware 2.1' : `Home page for ${hm ? 'elder' : 'normal'} mode`;
   $('showstatus').disabled = !on;
   ['setpw', 'setslide', 'elderon', 'elderoff'].forEach((id) => $(id).disabled = !on);
   $('rmpw').disabled = !(on && st.pwSet);
@@ -457,7 +467,8 @@ function decode(v) {
       statusShown: !!(f & 8), slideH: u16(30), elderMask: u16(32), rssi: u8(34) === 0x7f ? null : v.getInt8(34),
       fw: `${u8(35) >> 4}.${u8(35) & 15}`, uptimeH: u16(36), findmyMs: u16(38), sleeps: v.getUint32(40, true),
       pressShort: u16(44), pressLong: u16(46), tempC: u8(14) === 0x80 ? null : v.getInt8(14),
-      nonce: new Uint8Array(v.buffer, v.byteOffset + 48, 16).slice() });
+      nonce: new Uint8Array(v.buffer, v.byteOffset + 48, 16).slice(),
+      home: v.byteLength >= 66 ? [u8(64), u8(65)] : null });       // 2.1+: home page [normal, elder], 255 = none
   } else { s.authed = true; s.pwSet = false; }          // older firmware: no password
   return s;
 }
@@ -576,6 +587,12 @@ $('show').onclick = () => busy('Showing it on the tag…', async () => { await c
 $('del').onclick = () => busy('Deleting…', async () => {
   if (!confirm(`Delete page ${selected + 1} from the tag?`)) return;
   await command(`PAGE_DEL(${selected})`); localStorage.removeItem(thumbKey(selected)); setStatus(`Slot ${selected + 1} deleted.`);
+});
+$('home').onclick = () => busy('Setting the home page…', async () => {
+  const mode = st.elderMask >> selected & 1, clear = st.home[mode] === selected;
+  await command(`HOME(${mode},${clear ? 255 : selected})`);
+  setStatus(clear ? `No home page in ${mode ? 'elder' : 'normal'} mode now: the lowest slot comes first.`
+                  : `Slot ${selected + 1} is the home page in ${mode ? 'elder' : 'normal'} mode.`);
 });
 $('showstatus').onclick = () => busy('Drawing the status screen…', async () => { await command('SHOW_STATUS()'); setStatus('The status screen is on the tag.'); });
 
@@ -928,7 +945,10 @@ function contactRow(i) {
 $('econtacts').innerHTML = [0, 1, 2].map(contactRow).join('');
 [0, 1, 2].forEach((i) => { fillQrSelect($(`cq${i}`), false); $(`cq${i}`).onchange = () => { $(`cl${i}`).hidden = $(`cq${i}`).value !== 'link'; }; });
 fillQrSelect($('gqr'), true); $('gqr').value = 'none';
-for (let s = 0; s < SLOTS; s++) $('gslot').add(new Option(String(s + 1), String(s)));
+/* Slots 11-16 are kept for the contact pages (contactSlots), so saving those
+ * again never overwrites or deletes an info page. */
+const CONTACT_FIRST = SLOTS - 6;
+for (let s = 0; s < CONTACT_FIRST; s++) $('gslot').add(new Option(String(s + 1), String(s)));
 
 function persist(key, ids) {
   try { const f = JSON.parse(localStorage.getItem(key) || '{}');
@@ -939,6 +959,7 @@ function persist(key, ids) {
 persist(FORM_KEY, ['elang', 'ethick', 'ehead', 'eheadtxt', 'esub', 'ename', 'eaddr', 'emap', 'emaplink', 'emed', 'ecc', 'eqrlabel',
                    'cn0', 'cp0', 'cq0', 'cl0', 'cn1', 'cp1', 'cq1', 'cl1', 'cn2', 'cp2', 'cq2', 'cl2']);
 persist(INFO_KEY, ['gtitle', 'gbig', 'gtext', 'gqr', 'gqrval', 'gqrlabel', 'gthick', 'galign', 'gslot', 'gcontact']);
+if ($('gslot').value === '') $('gslot').value = '0';      // a remembered slot 11-16 (older page) is no longer offered
 [0, 1, 2].forEach((i) => { $(`cl${i}`).hidden = $(`cq${i}`).value !== 'link'; });
 const syncHead = () => { $('eheadtxt').hidden = $('ehead').value !== 'custom'; };
 $('ehead').onchange = syncHead; syncHead();
@@ -1031,10 +1052,13 @@ $('esave').onclick = () => busy('Saving the contact pages…', async () => {
     await command(`PAGE_SAVE(${slots[i]})`);
     saveThumb(slots[i], contactPages[i]);
   }
-  const newMask = slots.reduce((m, s) => m | (1 << s), 0);
-  for (let s = 0; s < SLOTS; s++)          // old contact pages that are no longer used
-    if ((st.elderMask >> s & 1) && !(newMask >> s & 1) && (st.mask >> s & 1)) { await command(`PAGE_DEL(${s})`); localStorage.removeItem(thumbKey(s)); }
+  const newSet = slots.reduce((m, s) => m | (1 << s), 0);
+  for (let s = CONTACT_FIRST; s < SLOTS; s++)   // old contact pages no longer used (slots 11-16 only)
+    if ((st.elderMask >> s & 1) && !(newSet >> s & 1) && (st.mask >> s & 1)) { await command(`PAGE_DEL(${s})`); localStorage.removeItem(thumbKey(s)); }
+  /* Info pages marked as contact pages live in slots 1-10: keep them. */
+  const newMask = newSet | (st.elderMask & ((1 << CONTACT_FIRST) - 1));
   await command(`ELDER(${$('eon').checked ? 1 : 0},${newMask})`);
+  if (st.home) await command(`HOME(1,${slots[0]})`);    // "please call" page first
   setStatus(`Contact pages saved. Elder mode is ${$('eon').checked ? 'on' : 'off'}.`);
 });
 
@@ -1072,6 +1096,7 @@ let infoTimer = 0;
 $('gedit').onclick = async () => { if (!infoPage) await makeInfoPage(); editInDraw(infoPage); };
 $('gsave').onclick = () => busy('Saving the info page…', async () => {
   const slot = +$('gslot').value, contact = $('gcontact').checked;
+  if (!(slot >= 0 && slot < CONTACT_FIRST)) return setStatus('Choose a slot from 1 to 10 (11-16 are kept for the contact pages).');
   if ((st.mask >> slot & 1) && !confirm(`Slot ${slot + 1} already holds a page. Replace it?`)) return;
   await makeInfoPage();
   await uploadFrame(packCanvas(infoPage));

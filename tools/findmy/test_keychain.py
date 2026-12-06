@@ -43,7 +43,7 @@ def setUpModule():
 
 class Settings(ctypes.Structure):
     _fields_ = [("slide_hours", ctypes.c_uint16), ("elder", ctypes.c_uint8), ("pw_set", ctypes.c_uint8),
-                ("elder_mask", ctypes.c_uint16), ("key", ctypes.c_uint8 * 16)]
+                ("elder_mask", ctypes.c_uint16), ("home", ctypes.c_uint8 * 2), ("key", ctypes.c_uint8 * 16)]
 
 
 class Cmd(ctypes.Structure):
@@ -51,7 +51,7 @@ class Cmd(ctypes.Structure):
 
 
 # kc_cmd_id_t
-NONE, BAD, SAVE, SHOW, DEL, NEXT, STATUS, AUTH, SETPW, SLIDE, ELDER = range(11)
+NONE, BAD, SAVE, SHOW, DEL, NEXT, STATUS, AUTH, SETPW, SLIDE, ELDER, HOME = range(12)
 STATUS_PAGE, NO_PAGE = 0xFE, 0xFF
 
 
@@ -99,10 +99,10 @@ class NextPage(unittest.TestCase):
 
 
 class Cycle(unittest.TestCase):
-    def walk(self, mask, with_status, n=6, start=NO_PAGE):
+    def walk(self, mask, with_status, n=6, start=NO_PAGE, home=NO_PAGE):
         seq, cur = [], start
         for _ in range(n):
-            cur = lib.kc_cycle_next(mask, cur, with_status)
+            cur = lib.kc_cycle_next(mask, cur, with_status, home)
             seq.append(cur)
         return seq
 
@@ -117,27 +117,46 @@ class Cycle(unittest.TestCase):
         self.assertEqual(self.walk(0, False, 2), [NO_PAGE] * 2)
 
     def test_from_status_and_from_removed_page(self):
-        self.assertEqual(lib.kc_cycle_next(1 << 9, STATUS_PAGE, True), 9)
-        self.assertEqual(lib.kc_cycle_next(1 << 9, 3, True), 9)        # page 3 was deleted
-        self.assertEqual(lib.kc_cycle_next(1 << 9, 12, True), STATUS_PAGE)
-        self.assertEqual(lib.kc_cycle_next(1 << 9, 12, False), 9)
+        self.assertEqual(lib.kc_cycle_next(1 << 9, STATUS_PAGE, True, NO_PAGE), 9)
+        self.assertEqual(lib.kc_cycle_next(1 << 9, 3, True, NO_PAGE), 9)        # page 3 was deleted
+        self.assertEqual(lib.kc_cycle_next(1 << 9, 12, True, NO_PAGE), STATUS_PAGE)
+        self.assertEqual(lib.kc_cycle_next(1 << 9, 12, False, NO_PAGE), 9)
+
+    def test_home_first_then_round(self):
+        # Elder mode: info pages in 2 and 5, contact pages in 12-15, home 12.
+        mask = (1 << 2) | (1 << 5) | (0xF << 12)
+        self.assertEqual(self.walk(mask, False, 7, home=12), [12, 13, 14, 15, 2, 5, 12])
+        self.assertEqual(self.walk(mask, True, 8, home=5), [5, 12, 13, 14, 15, 2, STATUS_PAGE, 5])
+
+    def test_home_not_a_page_means_ascending(self):
+        mask = 0b100100
+        for home in (NO_PAGE, 0, 3, 15, 200):
+            self.assertEqual(self.walk(mask, True, 6, home=home), [2, 5, STATUS_PAGE, 2, 5, STATUS_PAGE])
+
+    def test_home_from_deleted_page(self):
+        mask = (1 << 1) | (1 << 9) | (1 << 14)
+        self.assertEqual(lib.kc_cycle_next(mask, 11, False, 9), 14)   # after 11, in order from 9
+        self.assertEqual(lib.kc_cycle_next(mask, 3, False, 9), 9)     # 3 is the last rank before 9
+        self.assertEqual(lib.kc_cycle_next(mask, 3, True, 9), STATUS_PAGE)
 
 
 class SettingsRecord(unittest.TestCase):
     def test_roundtrip_and_layout(self):
         s = Settings(slide_hours=48, elder=1, pw_set=1, elder_mask=0xF000)
+        s.home[0], s.home[1] = 3, 12
         for i in range(16):
             s.key[i] = i * 7
         raw = (ctypes.c_uint8 * 32)()
         lib.kc_settings_encode(ctypes.byref(s), raw)
         b = bytes(raw)
         self.assertEqual(b[:4], b"KS01")
-        self.assertEqual(b[4:12], (48).to_bytes(2, "little") + b"\x01\x01" + (0xF000).to_bytes(2, "little") + b"\xff\xff")
+        self.assertEqual(b[4:12], (48).to_bytes(2, "little") + b"\x01\x01" + (0xF000).to_bytes(2, "little") + b"\x03\x0c")
         self.assertEqual(b[12:28], bytes(i * 7 for i in range(16)))
         self.assertEqual(int.from_bytes(b[28:32], "little"), zlib.crc32(b[:28]))
         out = Settings()
         self.assertTrue(lib.kc_settings_decode(raw, ctypes.byref(out)))
         self.assertEqual((out.slide_hours, out.elder, out.pw_set, out.elder_mask), (48, 1, 1, 0xF000))
+        self.assertEqual(list(out.home), [3, 12])
         self.assertEqual(bytes(out.key), bytes(s.key))
 
     def test_erased_and_damaged_give_defaults(self):
@@ -150,6 +169,21 @@ class SettingsRecord(unittest.TestCase):
         raw[13] ^= 1                                   # one key bit flipped
         self.assertFalse(lib.kc_settings_decode(raw, ctypes.byref(out)))
         self.assertEqual(out.pw_set, 0)
+
+
+    def test_old_record_has_no_home(self):
+        """Firmware 2.0 wrote 0xFFFF at +10: it must read as "no home"."""
+        s = Settings(slide_hours=2, elder=1, elder_mask=0xF000)
+        s.home[0] = s.home[1] = 0xFF
+        raw = (ctypes.c_uint8 * 32)()
+        lib.kc_settings_encode(ctypes.byref(s), raw)
+        self.assertEqual(bytes(raw)[10:12], b"\xff\xff")      # same bytes as 2.0
+        out = Settings()
+        self.assertTrue(lib.kc_settings_decode(raw, ctypes.byref(out)))
+        self.assertEqual(list(out.home), [NO_PAGE, NO_PAGE])
+        out = Settings()
+        self.assertFalse(lib.kc_settings_decode((ctypes.c_uint8 * 32)(*([0xFF] * 32)), ctypes.byref(out)))
+        self.assertEqual(list(out.home), [NO_PAGE, NO_PAGE])     # defaults
 
 
 class Commands(unittest.TestCase):
@@ -173,6 +207,10 @@ class Commands(unittest.TestCase):
         self.assertEqual((c.id, c.arg[0], c.arg[1]), (ELDER, 1, 61440))
         c = self.parse("ELDER(0, 0)")
         self.assertEqual((c.id, c.arg[0], c.arg[1]), (ELDER, 0, 0))
+        c = self.parse("HOME(1,12)")
+        self.assertEqual((c.id, c.arg[0], c.arg[1]), (HOME, 1, 12))
+        c = self.parse("HOME(0,255)")
+        self.assertEqual((c.id, c.arg[0], c.arg[1]), (HOME, 0, 255))
         c = self.parse("SLIDE(168)")
         self.assertEqual((c.id, c.arg[0]), (SLIDE, 168))
 
@@ -184,7 +222,7 @@ class Commands(unittest.TestCase):
         self.assertEqual((c.id, bytes(c.hex)), (SETPW, key))
 
     def test_bad(self):
-        for t in ("PAGE_SAVE()", "PAGE_SAVE(x)", "PAGE_SAVE(3", "ELDER(1)", "SLIDE(1,2,3)",
+        for t in ("PAGE_SAVE()", "PAGE_SAVE(x)", "PAGE_SAVE(3", "ELDER(1)", "HOME(1)", "SLIDE(1,2,3)",
                   "AUTH(00)", "AUTH(" + "0" * 31 + "g)", "AUTH(" + "0" * 33 + ")", "SLIDE(99999999999)"):
             self.assertEqual(self.parse(t).id, BAD, t)
 

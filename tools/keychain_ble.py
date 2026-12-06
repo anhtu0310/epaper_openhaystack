@@ -7,6 +7,7 @@ The tag must be connectable: within 60 s of power-up, or in drawing mode
   keychain_ble.py [--name Tag-XXXXXX] [--password PW] "step" ["step" ...]
   steps: status | upload <slot> <image|test> | show <slot> | next |
          delete <slot> | statusscreen | slide <hours> | elder <0|1> <mask> |
+         home <0 normal|1 elder> <slot 0-15, or none> |
          setpw <new password, or - to remove> | raw <command>
   A connection ends the tag's connectable window: run every step in one call.
   With --password the tool logs in (AUTH) before the first step; the
@@ -17,7 +18,8 @@ Same protocol as the phone page (docs/index.html):
             native panel layout, row-major, MSB first, 1 = white
   command : "PAGE_SAVE(n)" etc. to the command characteristic
   status  : bytes 10-13 geometry, 20-25 keychain (slots, current, mask,
-            result, flags), 26-63 format 5 (battery, settings, RSSI, nonce);
+            result, flags), 26-63 format 5 (battery, settings, RSSI, nonce),
+            64-65 home page normal/elder (firmware 2.1, 255 = none);
             see notes/TECHNICAL-NOTES.md section 18
   password: key = PBKDF2-HMAC-SHA256(password, "epaper-keychain/v1", 100000)[:16]
             AUTH(hex(HMAC-SHA256(key, "AUTH" + nonce)[:16]))
@@ -79,6 +81,9 @@ def decode(st):
                  presses=(int.from_bytes(st[44:46], "little"), int.from_bytes(st[46:48], "little")),
                  temp_c=None if st[14] == 0x80 else int.from_bytes(st[14:15], "little", signed=True))
         d["_nonce"] = bytes(st[48:64])
+        if len(st) >= 66:
+            d["home"] = {m: (None if st[64 + k] == 0xFF else st[64 + k])
+                         for k, m in enumerate(("normal", "elder"))}
     return d
 
 
@@ -179,6 +184,10 @@ async def step(c, words, ctx):
         await c.write_gatt_char(CMD_CHAR, f"SLIDE({int(args[0])})".encode(), response=True)
     elif cmd == "elder":
         await c.write_gatt_char(CMD_CHAR, f"ELDER({int(args[0])},{int(args[1], 0)})".encode(),
+                                response=True)
+    elif cmd == "home":
+        slot = 255 if args[1] == "none" else int(args[1])
+        await c.write_gatt_char(CMD_CHAR, f"HOME({int(args[0])},{slot})".encode(),
                                 response=True)
     elif cmd == "upload":
         st = decode(await c.read_gatt_char(STATUS_CHAR))

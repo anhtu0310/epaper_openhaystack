@@ -1108,6 +1108,128 @@ Vietnamese address both read back exactly.
 
 ---
 
+## Session 2, part 7 - 2026-12-06: battery use while idle (your recording)
+
+**What you sent:** a 24.5-second current recording of the tag sitting idle.
+
+**What it shows:**
+- On average the tag used **15.5 µA**. A coin cell (CR2032, about 220 mAh)
+  would last about **1.6 years** at that rate, before counting screen changes.
+- Most of the time the chip is asleep at about **7 µA**. That is the floor.
+- Every **0.69 s** the radio wakes for a few milliseconds to send a Bluetooth
+  packet. These short bursts add about 8 µA on average.
+
+**Something to check:** 0.69 s is the rhythm of the *connectable* signal
+(the one a phone uses to connect, as in drawing mode and the first minute
+after power-up). In normal life the tag should only send the Find My signal
+every **2 s**, which costs less. So the recording was probably taken in the
+first minute after power-up or in drawing mode. If the tag was not in either
+of those states, it is a bug and I need to look at it.
+
+**Why the true figure may be higher:** the meter's range stops at about 1 mA
+and it takes a reading only every few milliseconds, while a radio burst peaks
+at several mA for a few ms. So the bursts were cut short in the recording,
+and they may really cost 2-3 times more.
+
+**Estimates for normal use** (Find My every 2 s): about **9-12 µA**, or **2 to
+nearly 3 years** on a CR2032. An hourly slideshow adds about 3 µA (an
+estimate); a daily status redraw is negligible. The 7 µA sleep floor is then
+the biggest part, and it is higher than the chip alone should need, so there
+may be something to save there (to be investigated).
+
+**New tool:** `tools/power_analyze.py` prints this summary for any recording
+from the meter. Numbers and reasoning: `notes/TECHNICAL-NOTES.md`, "Measured
+idle current".
+
+---
+
+## Session 2, part 8 - 2026-12-06: battery use in elder mode (second recording)
+
+**What you sent:** a 4-minute recording in elder mode, in normal Find My
+beacon mode. The meter overloads when the screen refreshes, but there was no
+refresh in this file.
+
+**What it shows:**
+- The radio now wakes every **2.0 s**: this is the normal Find My signal, as it
+  should be. So the 0.69 s rhythm of the first recording was the connectable
+  mode, not a bug.
+- Asleep: about **7.5 µA**. Radio bursts add about **2.8 µA** on average.
+- In total about **10.3 µA**, so a CR2032 should last about **2.4 years**
+  before counting screen changes (about 1.9 years if the radio bursts cost
+  twice what the meter could show).
+- The sleep current is now about three quarters of everything, so that is
+  where savings would come from.
+
+**Something about the meter:** this file has holes. For most of the
+recording the meter only kept about a quarter of each second (0.23 s on,
+0.77 s off). For the first 2.5 minutes every radio burst happened in a hole,
+so they don't appear at all. I changed `tools/power_analyze.py` to notice
+holes and compute the average from the sleep level and the bursts it did
+catch.
+
+**Screen refreshes** are still not measured, because they overload this meter
+range. My estimate is that a refresh costs about as much as 20 minutes of
+sleeping. In elder mode each button press causes two (the press, then the
+return to page 1 after 2 minutes), so 10 presses a day would add roughly
+2 µA.
+
+**A quick check for the meter:** the sleep current again jumps between two
+levels (5.8 and 8.7 µA). Measuring a plain resistor (for example 470 kΩ on a
+3 V supply, about 6.4 µA) on the same range would show whether that jumping
+comes from the meter or from the tag.
+
+---
+
+## Session 2, part 9 - 2026-12-06: home page, safer contact pages, sleep current
+
+**What you asked:** fix the website as suggested, add a way to choose the home
+page (firmware and website), then look at the sleep current.
+
+**Website:**
+- Slots 11-16 are now kept for the elder/child contact pages. The info page
+  can only be saved to slots 1-10, so saving the contact pages again never
+  overwrites or deletes an info page. Info pages marked "Contact page" stay
+  in elder mode.
+- New **Make home page** button under the page grid. Select a page, press it,
+  and that page becomes the home page of its mode (a contact page → elder
+  mode, any other page → normal mode). The home page has a ⌂ mark. Press it
+  again ("Clear home page") to go back to the old order.
+- Saving the contact pages makes contact page 1 the elder home page
+  automatically.
+
+**Firmware 2.1** (installed on the tag):
+- Each mode remembers a home page. The tag shows it first after a restart
+  or a mode change, the button goes round starting from it, and in elder
+  mode the 2-minute return goes back to it.
+- The slideshow no longer runs in elder mode, so the "please call" page stays
+  on the screen. The button still shows the other pages.
+- Settings saved by the old firmware still work (they simply have no home).
+- Tested on the tag: setting a home page, the order of pages, refusing bad
+  values, keeping the setting after a restart, and both modes. Then it was
+  written to the tag's memory (after a full backup) and started from there.
+  The tag is back to how it was: elder mode on, your pages untouched, no home
+  page chosen yet.
+
+**Sleep current:** I read the state of every pin of the sleeping tag with the
+probe, looking for an input left "floating" (not held high or low), which is
+a common cause of extra sleep current and of a current that jumps between
+two levels.
+- Only one pin is a plain input, and the board itself holds it high, so it
+  is not floating. Every other pin is held properly.
+- The memory chip and the screen are switched to their lowest-power states
+  after each use, and the chip does not wake up between radio signals.
+- The power-saving options of the chip's software kit are already on.
+- So I found nothing in the firmware to fix: the ~5.8 µA is what the chip,
+  its memory and the board need. The extra ~2.9 µA that comes and goes is
+  still unexplained. Two tests would narrow it down: measure a plain resistor
+  with the same meter range, and measure the tag with the probe cable
+  unplugged.
+- One choice I did not make for you: sending the Find My signal every 3-4 s
+  instead of 2 s would save about 1-1.4 µA (10-14 %), at the cost of the tag
+  being heard a little less often by passing iPhones.
+
+---
+
 ## Fixes and mistakes during parts 13-17 (all corrected)
 
 1. **Edit did not apply:** my first scripted change to the start-up code
@@ -1251,6 +1373,10 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
 | 2026-12-06 | You reported that drawing mode no longer starts after turning on elder mode. In elder mode the hold is 5 s on purpose (1.5 s normally), and the code path shows nothing else that blocks it. The probe could not reach the tag to check its button counter, so this is still open. |
 | 2026-12-06 | Thin (Regular) text choice added to the phone page, after comparing CrossInk's Inter, Noto Regular and Lexend Deca; new test for broken letters. Tested in a browser, not yet pushed. |
 | 2026-12-06 | Google Maps QR on the address page (or your own share link); fixed Vietnamese letters inside QR codes (UTF-8). Tested in a browser, not yet pushed. |
+| 2026-12-06 | Thin text, map QR and UTF-8 QR fix pushed (`99581e3`). Your idle power recording analysed: 15.5 µA average, 7 µA sleep, bursts every 0.69 s (connectable mode, not the 2 s Find My beacon); ~2-3 years expected in normal idle. New `tools/power_analyze.py`. |
+| 2026-12-06 | Questions about elder mode. The slideshow also runs in elder mode, through the contact pages. An info page shows in elder mode only if saved as a "Contact page". Found two problems: saving the contact pages again deletes such info pages, and an info page in a lower slot becomes the elder home page instead of "I am lost". Not fixed yet. |
+| 2026-12-06 | Second power recording (elder mode, Find My beacon every 2 s): sleep 7.5 µA + bursts 2.8 µA = ~10.3 µA, about 2.4 years on a CR2032 without refreshes. The meter export had gaps; `tools/power_analyze.py` now handles them. Refresh energy still unmeasured (meter overloads). |
+| 2026-12-06 | Firmware 2.1 (home page per mode, no slideshow in elder mode) tested and installed after a full backup; website: home-page button, slots 11-16 kept for contact pages, info pages no longer deleted. Sleep current checked pin by pin: nothing to fix in firmware. |
 
 ---
 
@@ -1362,3 +1488,8 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
 - **Regular / SemiBold / Bold / ExtraBold:** weights of the same font, from thinnest to heaviest strokes.
 - **UTF-8:** the usual way to store text as bytes; Vietnamese letters take 2-3 bytes each. A QR code stores bytes, so the page must use UTF-8 for letters outside plain English.
 - **Google Maps share link:** a short link (maps.app.goo.gl/…) made by Share → Copy link in Google Maps; it opens one exact place.
+- **Sleep current / floor:** what the tag draws while everything is asleep; it never stops, so it decides battery life when little else happens.
+- **µC (microcoulomb):** an amount of charge; 1 µA flowing for 1 second is 1 µC.
+- **Connectable vs beacon advertising (power):** the connectable signal is sent more often (every 0.69 s) and listens for a reply after each packet; the Find My beacon is sent every 2 s and only transmits, so it costs less.
+- **Home page:** the page the tag shows first, and goes back to, in its current mode (normal or elder).
+- **Floating input:** a chip pin that nothing holds high or low; it can drift and waste current while the chip sleeps.

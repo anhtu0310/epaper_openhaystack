@@ -174,7 +174,7 @@ typedef enum {
 /** The BLE status response appends six live diagnostic bytes to this parser
  * report. The parser API remains 14 bytes so host-side tests keep testing the
  * parser itself, while the GATT application owns the refresh state it adds. */
-#define EPD_RUNTIME_STATUS_LEN     64   /* + panel 14-19, keychain 20-63 */
+#define EPD_RUNTIME_STATUS_LEN     66   /* + panel 14-19, keychain 20-65 */
 #define EPD_RUNTIME_STATUS_FORMAT  5
 
 /** Fill `out` with the status of the most recent epd_cmd_run():

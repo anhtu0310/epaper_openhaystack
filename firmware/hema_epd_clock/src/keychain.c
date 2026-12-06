@@ -48,15 +48,18 @@ uint8_t kc_next_page(uint16_t mask, uint8_t from)
     return KC_NO_PAGE;
 }
 
-uint8_t kc_cycle_next(uint16_t mask, uint8_t from, bool with_status)
+uint8_t kc_cycle_next(uint16_t mask, uint8_t from, bool with_status, uint8_t home)
 {
-    uint8_t first = kc_next_page(mask, KC_NO_PAGE);
+    /* Walk the slots rotated so the home page comes first. */
+    uint8_t h = (home < KC_PAGE_SLOTS && (mask & (1u << home))) ? home : 0u;
+    uint8_t first = (mask & (1u << h)) ? h : kc_next_page(mask, h);
     uint8_t fallback = with_status ? KC_STATUS_PAGE : KC_NO_PAGE;
 
     if (from >= KC_PAGE_SLOTS) {            /* start, or the status screen */
         return first != KC_NO_PAGE ? first : fallback;
     }
-    for (uint8_t s = (uint8_t)(from + 1u); s < KC_PAGE_SLOTS; s++) {
+    for (uint8_t r = (uint8_t)(((from - h) & (KC_PAGE_SLOTS - 1u)) + 1u); r < KC_PAGE_SLOTS; r++) {
+        uint8_t s = (uint8_t)((h + r) & (KC_PAGE_SLOTS - 1u));
         if (mask & (1u << s)) {
             return s;
         }
@@ -70,6 +73,8 @@ uint8_t kc_cycle_next(uint16_t mask, uint8_t from, bool with_status)
 void kc_settings_defaults(kc_settings_t *s)
 {
     memset(s, 0, sizeof(*s));
+    s->home[0] = KC_NO_PAGE;
+    s->home[1] = KC_NO_PAGE;
 }
 
 void kc_settings_encode(const kc_settings_t *s, uint8_t out[KC_SETTINGS_LEN])
@@ -81,7 +86,8 @@ void kc_settings_encode(const kc_settings_t *s, uint8_t out[KC_SETTINGS_LEN])
     out[6] = s->elder ? 1u : 0u;
     out[7] = s->pw_set ? 1u : 0u;
     put16(&out[8], s->elder_mask);
-    put16(&out[10], 0xFFFFu);
+    out[10] = s->home[0];
+    out[11] = s->home[1];
     memcpy(&out[12], s->key, 16);
     crc = findmy_crc32(0, out, 28);
     put16(&out[28], (uint16_t)crc);
@@ -104,6 +110,9 @@ bool kc_settings_decode(const uint8_t in[KC_SETTINGS_LEN], kc_settings_t *s)
     s->elder = in[6];
     s->pw_set = in[7];
     s->elder_mask = get16(&in[8]);
+    for (uint8_t m = 0; m < 2u; m++) {      /* 0xFF (old records too) = no home */
+        s->home[m] = in[10 + m] < KC_PAGE_SLOTS ? in[10 + m] : KC_NO_PAGE;
+    }
     memcpy(s->key, &in[12], 16);
     return true;
 }
@@ -127,7 +136,7 @@ kc_cmd_id_t kc_parse_cmd(const uint8_t *v, uint16_t n, kc_cmd_t *c)
         { "PAGE_DEL(", KC_CMD_DEL, 1 },       { "PAGE_NEXT(", KC_CMD_NEXT, 0xFE },
         { "SHOW_STATUS(", KC_CMD_STATUS, 0xFE }, { "AUTH(", KC_CMD_AUTH, 0xFF },
         { "SETPW(", KC_CMD_SETPW, 0xFF },     { "SLIDE(", KC_CMD_SLIDE, 1 },
-        { "ELDER(", KC_CMD_ELDER, 2 },
+        { "ELDER(", KC_CMD_ELDER, 2 },        { "HOME(", KC_CMD_HOME, 2 },
     };
 
     memset(c, 0, sizeof(*c));

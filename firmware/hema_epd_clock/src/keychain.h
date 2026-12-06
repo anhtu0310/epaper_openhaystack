@@ -22,7 +22,9 @@
  *   +6   u8  elder               1 = elder/child contact mode on
  *   +7   u8  pw_set              1 = an owner password is set
  *   +8   u16 elder_mask          which slots are contact pages (bit n = slot n)
- *   +10  u16 reserved 0xFFFF
+ *   +10  u8  home_normal         home page in normal mode; 0xFF = the lowest slot
+ *   +11  u8  home_elder          home page in elder mode;  0xFF = the lowest slot
+ *                                (firmware 2.0 wrote 0xFFFF here: "no home")
  *   +12  key[16]                 password key K (see kc_auth.h)
  *   +28  u32 crc32               IEEE CRC-32 of bytes 0..27
  *
@@ -98,17 +100,20 @@ bool kc_page_header_ok(const uint8_t hdr[KC_PAGE_HDR], uint16_t w, uint16_t h,
 /* Next slot after `from` that is set in mask, wrapping; `from` = KC_NO_PAGE
  * starts at slot 0. KC_NO_PAGE if mask is empty. */
 uint8_t kc_next_page(uint16_t mask, uint8_t from);
-/* The button cycle: the slots in mask in order, then the status screen
- * (KC_STATUS_PAGE) if with_status, then round again. `from` may be a slot,
- * KC_STATUS_PAGE or KC_NO_PAGE (= start). Returns KC_NO_PAGE only when there
- * is nothing at all to show. */
-uint8_t kc_cycle_next(uint16_t mask, uint8_t from, bool with_status);
+/* The button cycle: the slots in mask in order starting at the home page,
+ * then the status screen (KC_STATUS_PAGE) if with_status, then round again.
+ * Order from home h: h, h+1, ... 15, 0, 1, ... h-1. A home that is not in
+ * mask (or KC_NO_PAGE) means slot 0, i.e. plain ascending order. `from` may
+ * be a slot, KC_STATUS_PAGE or KC_NO_PAGE (= start: the home page). Returns
+ * KC_NO_PAGE only when there is nothing at all to show. */
+uint8_t kc_cycle_next(uint16_t mask, uint8_t from, bool with_status, uint8_t home);
 
 typedef struct {
     uint16_t slide_hours;   /* 0 = slideshow off */
     uint8_t  elder;         /* 1 = elder/child contact mode */
     uint8_t  pw_set;        /* 1 = owner password set */
     uint16_t elder_mask;    /* contact-page slots */
+    uint8_t  home[2];       /* home page: [0] normal, [1] elder mode; KC_NO_PAGE = lowest */
     uint8_t  key[16];       /* password key K */
 } kc_settings_t;
 void kc_settings_defaults(kc_settings_t *s);
@@ -118,12 +123,13 @@ bool kc_settings_decode(const uint8_t in[KC_SETTINGS_LEN], kc_settings_t *s);
 
 /* Commands a phone writes to the command characteristic, one per write:
  *   PAGE_SAVE(n) PAGE_SHOW(n) PAGE_DEL(n) PAGE_NEXT() SHOW_STATUS()
- *   AUTH(32 hex) SETPW(32 hex) SLIDE(hours) ELDER(on,mask) */
+ *   AUTH(32 hex) SETPW(32 hex) SLIDE(hours) ELDER(on,mask)
+ *   HOME(mode,slot)   mode 0 = normal, 1 = elder; slot 0-15, or 255 = none */
 typedef enum {
     KC_CMD_NONE = 0,    /* not a keychain command: goes to the script parser */
     KC_CMD_BAD,         /* a keychain command with bad arguments */
     KC_CMD_SAVE, KC_CMD_SHOW, KC_CMD_DEL, KC_CMD_NEXT, KC_CMD_STATUS,
-    KC_CMD_AUTH, KC_CMD_SETPW, KC_CMD_SLIDE, KC_CMD_ELDER
+    KC_CMD_AUTH, KC_CMD_SETPW, KC_CMD_SLIDE, KC_CMD_ELDER, KC_CMD_HOME
 } kc_cmd_id_t;
 typedef struct {
     kc_cmd_id_t id;

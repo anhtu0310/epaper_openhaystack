@@ -831,9 +831,11 @@ void user_on_get_dev_name(struct app_device_name *device_name)
  * through depends on the mode:
  *   normal  the pages NOT marked as contact pages, then the status screen;
  *   elder   only the contact pages (settings.elder_mask); no status stop.
+ * Each mode has a home page (settings.home[]): shown first, the cycle starts
+ * there, and elder mode returns to it. The slideshow only runs in normal mode.
  * See notes/TECHNICAL-NOTES.md section 18. */
-#define KC_FW_VERSION   "kc 2.0 " __DATE__
-#define KC_FW_VERSION_BYTE 0x20u        /* 2.0, in the status report */
+#define KC_FW_VERSION   "kc 2.1 " __DATE__
+#define KC_FW_VERSION_BYTE 0x21u        /* 2.1, in the status report */
 #define KC_HOUR_TICKS   360000u         /* 1 h in 10 ms timer units  */
 
 typedef enum { KC_OP_NONE = 0, KC_OP_SHOW, KC_OP_NEXT, KC_OP_SAVE, KC_OP_DEL,
@@ -866,6 +868,11 @@ static uint16_t kc_active_mask(void)
 static bool kc_with_status(void)
 {
     return !s_set.elder;
+}
+
+static uint8_t kc_home(void)
+{
+    return s_set.home[s_set.elder ? 1 : 0];
 }
 
 static void kc_new_nonce(void)
@@ -950,7 +957,7 @@ static void kc_show_current(void)
  * that belongs to the current mode. */
 static void kc_show_first(void)
 {
-    s_current = kc_cycle_next(kc_active_mask(), KC_NO_PAGE, kc_with_status());
+    s_current = kc_cycle_next(kc_active_mask(), KC_NO_PAGE, kc_with_status(), kc_home());
     if (s_current == KC_NO_PAGE) {
         s_current = KC_STATUS_PAGE;     /* elder mode with no contact pages yet */
     }
@@ -997,7 +1004,7 @@ static void kc_op_cb(void)
         }
         break;
     case KC_OP_NEXT:
-        slot = kc_cycle_next(kc_active_mask(), s_current, kc_with_status());
+        slot = kc_cycle_next(kc_active_mask(), s_current, kc_with_status(), kc_home());
         if (slot == KC_NO_PAGE) {
             r = KC_ERR_EMPTY;
         } else if (slot != s_current || (!s_image_mode && slot != KC_STATUS_PAGE)
@@ -1157,6 +1164,19 @@ static bool kc_try_command(const uint8_t *v, uint16_t n)
             kc_queue(KC_OP_SETTINGS, 1);
         }
         break;
+    case KC_CMD_HOME:
+        if (c.arg[0] > 1u || (c.arg[1] >= KC_PAGE_SLOTS && c.arg[1] != KC_NO_PAGE)) {
+            s_kc_result = KC_ERR_ARG;
+        } else {
+            s_set.home[c.arg[0]] = (uint8_t)c.arg[1];
+            /* Home of the mode on show: go there now, as confirmation - but
+             * no refresh if it is already on the glass. */
+            kc_queue(KC_OP_SETTINGS,
+                     (c.arg[0] == (s_set.elder ? 1u : 0u)
+                      && kc_cycle_next(kc_active_mask(), KC_NO_PAGE, kc_with_status(), kc_home()) != s_current)
+                     ? 1u : 0u);
+        }
+        break;
     default:
         s_kc_result = KC_ERR_ARG;
         break;
@@ -1238,7 +1258,7 @@ static void kc_draw_exit(void)
 
 static void kc_home_cb(void)
 {
-    uint8_t first = kc_cycle_next(kc_active_mask(), KC_NO_PAGE, false);
+    uint8_t first = kc_cycle_next(kc_active_mask(), KC_NO_PAGE, false, kc_home());
 
     s_home_timer = EASY_TIMER_INVALID_TIMER;
     if (s_set.elder && !s_draw_mode && first != KC_NO_PAGE && first != s_current) {
@@ -1269,10 +1289,12 @@ static void kc_hour_cb(void)
     if (s_draw_mode || s_connected) {
         return;                         /* never change the screen under the phone */
     }
-    if (s_set.slide_hours && s_slide_age_h >= s_set.slide_hours) {
+    /* Not in elder mode: there the home page (the "please call" page) must
+     * stay on the glass; the button still shows the others. */
+    if (s_set.slide_hours && !s_set.elder && s_slide_age_h >= s_set.slide_hours) {
         s_slide_age_h = 0;
         /* Pictures only: the status screen is not a slide. */
-        uint8_t next = kc_cycle_next(kc_active_mask(), s_current, false);
+        uint8_t next = kc_cycle_next(kc_active_mask(), s_current, false, kc_home());
         if (next != KC_NO_PAGE && next != s_current) {
             kc_queue(KC_OP_SHOW, next);
             return;
@@ -1574,6 +1596,8 @@ static void handle_status_read(struct custs1_value_req_ind const *msg,
         memcpy(&rsp->value[44], (const void *)&kc_diag.presses_short, 2);
         memcpy(&rsp->value[46], (const void *)&kc_diag.presses_long, 2);
         memcpy(&rsp->value[48], s_nonce, KC_NONCE_LEN);
+        rsp->value[64] = s_set.home[0];         /* 2.1: home pages */
+        rsp->value[65] = s_set.home[1];
 
         /* Ask the radio how strong the phone's signal is; the answer
          * (GAPC_CON_RSSI_IND) lands in the next report. One request at a
