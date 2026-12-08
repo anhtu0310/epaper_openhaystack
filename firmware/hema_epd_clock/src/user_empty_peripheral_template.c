@@ -576,7 +576,7 @@ static void epd_suota_begin(void)
     s_suota_bus_ok = epd_store_flash_claim();
 }
 
-static void epd_suota_end(void)
+static void epd_suota_end(bool repaint)
 {
     if (!s_suota) {
         return;
@@ -591,9 +591,27 @@ static void epd_suota_end(void)
      * uploaded image is still in the framebuffer and should come back, otherwise
      * re-run the template.
      *
-     * On a successful update this is wasted work, since the tag is about to
-     * reboot into the new image. It is the abandoned sessions this is for. */
-    epd_begin_refresh(s_image_mode ? EPD_Q_FRAMEBUFFER : EPD_Q_SCRIPT);
+     * Keychain 2.2: not after a completed update. The tag restarts into the
+     * new image within seconds, and the restart would cut this refresh off
+     * half-way (2.1 did exactly that). It is the abandoned sessions this is
+     * for. */
+    if (repaint) {
+        epd_begin_refresh(s_image_mode ? EPD_Q_FRAMEBUFFER : EPD_Q_SCRIPT);
+    }
+}
+
+/* Keychain 2.2: after a completed update, restart even if the sender never
+ * asks to (page closed, phone asleep). Normally its REBOOT command arrives
+ * first: the SDK then hangs up and user_on_disconnect() restarts. */
+#define KC_SUOTA_REBOOT_DELAY   500u        /* 5 s, in 10 ms timer units */
+static void kc_suota_reboot_cb(void)
+{
+    suota_state.reboot_requested = 1;
+    if (app_env[0].conidx != GAP_INVALID_CONIDX) {  /* as the SDK checks */
+        app_easy_gap_disconnect(app_env[0].conidx); /* restart on disconnect */
+    } else {
+        platform_reset(RESET_AFTER_SUOTA_UPDATE);
+    }
 }
 
 void on_suotar_status_change(const uint8_t suotar_event)
@@ -608,8 +626,40 @@ void on_suotar_status_change(const uint8_t suotar_event)
         }
         epd_suota_begin();
     } else {
-        epd_suota_end();
+        /* The receiver locks itself (SUOTAR_SECURE_LOCK_FEATURE) exactly when
+         * it has marked the new slot valid, just before this END. */
+        bool done = suota_state.suota_secure_lock;
+
+        epd_suota_end(!done);
+        if (done) {
+            suota_state.reboot_requested = 1;
+            app_easy_timer(KC_SUOTA_REBOOT_DELAY, kc_suota_reboot_cb);
+        }
     }
+}
+
+/* Keychain 2.2: refuse an image built for a different way of driving the
+ * panel. version[16] of the image header carries the build's compatibility
+ * identity (HEMA_COMPAT_STR, "U1-O": OTP waveform; see config/tag_types.h),
+ * zero-padded by mksuota.build_header(). Compared with this build's own
+ * identity rather than with cur_version (the newest slot's header): that is
+ * the same thing whenever the newest slot is the one running, and it stays
+ * right when it is not. Runs before the receiver erases anything; a refusal
+ * reaches the sender as status 0x09. Older images (2.0, 2.1) have no check:
+ * there the senders (tools/kc_ota.py, docs/ota.js) compare the identity. */
+SUOTAR_IMG_VERSION_CHECK kc_suotar_version_check(const uint8_t *cur_version,
+                                                 const uint8_t *new_version)
+{
+    static const char own[] = HEMA_COMPAT_STR;
+
+    (void)cur_version;
+    for (uint8_t i = 0; i < IMAGE_HEADER_VERSION_SIZE; i++) {
+        uint8_t want = (i < sizeof(own) - 1u) ? (uint8_t)own[i] : 0u;
+        if (new_version[i] != want) {
+            return SUOTAR_IMG_VERSION_CHECK_ERROR;
+        }
+    }
+    return SUOTAR_IMG_VERSION_CHECK_OK;
 }
 #endif // (BLE_SUOTA_RECEIVER)
 
@@ -834,8 +884,8 @@ void user_on_get_dev_name(struct app_device_name *device_name)
  * Each mode has a home page (settings.home[]): shown first, the cycle starts
  * there, and elder mode returns to it. The slideshow only runs in normal mode.
  * See notes/TECHNICAL-NOTES.md section 18. */
-#define KC_FW_VERSION   "kc 2.1 " __DATE__
-#define KC_FW_VERSION_BYTE 0x21u        /* 2.1, in the status report */
+#define KC_FW_VERSION   "kc 2.2 " __DATE__
+#define KC_FW_VERSION_BYTE 0x22u        /* 2.2, in the status report */
 #define KC_HOUR_TICKS   360000u         /* 1 h in 10 ms timer units  */
 
 typedef enum { KC_OP_NONE = 0, KC_OP_SHOW, KC_OP_NEXT, KC_OP_SAVE, KC_OP_DEL,
@@ -1437,8 +1487,9 @@ void user_on_disconnect( struct gapc_disconnect_ind const *param )
      * app_suotar_stop() on a clean service exit or a completed image, so a
      * client that goes out of range mid-transfer leaves the session open -
      * holding the SPI bus and suppressing every repaint. This is the only thing
-     * that gets the panel back without a power cycle. */
-    epd_suota_end();
+     * that gets the panel back without a power cycle. No repaint when a
+     * restart follows anyway. */
+    epd_suota_end(!suota_state.reboot_requested);
 
     /* Then serve a reboot the receiver asked for. It sets this and disconnects
      * rather than resetting under the client, so that the client learns the

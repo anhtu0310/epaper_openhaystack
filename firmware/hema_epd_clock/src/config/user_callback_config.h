@@ -75,6 +75,14 @@ void on_suotar_status_change(const uint8_t suotar_event);
 
 /**
  ****************************************************************************************
+ * @brief Keychain 2.2: accept only images with this build's compatibility identity.
+ ****************************************************************************************
+ */
+SUOTAR_IMG_VERSION_CHECK kc_suotar_version_check(const uint8_t *cur_version,
+                                                 const uint8_t *new_version);
+
+/**
+ ****************************************************************************************
  * @brief Start advertising, having first put this tag's own name in the payload.
  *        Replaces default_advertise_operation() and mirrors what it does; see
  *        user_advertise_operation() for why a one-off patch will not do.
@@ -119,6 +127,9 @@ static const struct app_proxr_cb user_app_proxr_cb = {
 #if (BLE_SUOTA_RECEIVER)
 static const struct app_suotar_cb user_app_suotar_cb = {
     .on_suotar_status_change = on_suotar_status_change,
+    /* Not the SDK's anti-rollback check: same identity, any version, so an
+     * older build can still be put back over the air. */
+    .on_suotar_version_check = kc_suotar_version_check,
 };
 #endif
 

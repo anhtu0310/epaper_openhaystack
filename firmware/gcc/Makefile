@@ -4,6 +4,7 @@
 #   make DEFS="-DEPD_SUOTA=1 -DEPD_PARTIAL=1"   (build.sh's flags, by hand)
 #   make check-startup        -> prove the startup tables are word counts
 #   make bank DUMP=<dump>     -> build/bank2.bin, a bootable image bank
+#   make ota                  -> build/keychain-<version>.img, the over-the-air update file
 #
 # Flags follow Renesas' own GCC project for this SDK
 # (projects/target_apps/ble_examples/prox_reporter/Eclipse/.cproject, DA14585
@@ -97,7 +98,11 @@ bank: $(B)/$(NAME).bin
 	@test -n "$(DUMP)" || { echo "make bank DUMP=<fresh full dump of the tag>"; exit 1; }
 	python3 -I $(HERE)make_bank.py $< $(DUMP) $(B)/bank2.bin
 
+# --- over-the-air update file: build/keychain-<version>.img (no dump needed)
+ota: $(B)/$(NAME).bin
+	python3 -I $(HERE)make_ota.py $< $(B)
+
 clean:
 	rm -rf $(B)
 
-.PHONY: all clean check-startup bank FORCE
+.PHONY: all clean check-startup bank ota FORCE

@@ -235,10 +235,23 @@
       <button id="elderoff" disabled>Turn off</button>
       <span class="muted" id="elderstate"></span>
     </div>
+    <h3>Firmware update</h3>
+    <div class="row">
+      <input id="otafile" type="file" hidden>
+      <button id="otapick">Choose update file (.img)…</button>
+      <button id="otago" disabled>Update the tag</button>
+    </div>
+    <div class="muted tools" id="otainfo">No update file chosen.</div>
+    <p class="muted">Puts new firmware on the tag by Bluetooth, in about 10 to 40 seconds. Keep the phone next to
+      the tag and this page open until it says done. Pages, password and settings stay as they are.
+      If the transfer stops half-way, nothing changes: the tag keeps its old firmware, so just try again.
+      Afterwards the tag restarts and can be reached for 1 minute: press Connect to see the new version.
+      Update files (<code>keychain-x.y.img</code>) are made with <code>make -C firmware/gcc ota</code>.</p>
   </section>
 </main>
 
 <script src="qrcode.js"></script>
+<script src="ota.js"></script>
 <script>
 'use strict';
 /* Protocol - see firmware/hema_epd_clock/src/keychain.h, kc_auth.h,
@@ -418,6 +431,7 @@ function buttons() {
   ['setpw', 'setslide', 'elderon', 'elderoff'].forEach((id) => $(id).disabled = !on);
   $('rmpw').disabled = !(on && st.pwSet);
   $('esave').disabled = !(on && contactPages.length > 0);
+  $('otago').disabled = !(on && !!otaImg);
   $('gsave').disabled = !(on && !!infoPage);
 }
 $('load').onclick = () => {
@@ -465,7 +479,7 @@ function decode(v) {
     const f = u8(29);
     Object.assign(s, { mv: u16(26), pct: u8(28), pwSet: !!(f & 1), authed: !!(f & 2), elder: !!(f & 4),
       statusShown: !!(f & 8), slideH: u16(30), elderMask: u16(32), rssi: u8(34) === 0x7f ? null : v.getInt8(34),
-      fw: `${u8(35) >> 4}.${u8(35) & 15}`, uptimeH: u16(36), findmyMs: u16(38), sleeps: v.getUint32(40, true),
+      fw: `${u8(35) >> 4}.${u8(35) & 15}`, fwByte: u8(35), uptimeH: u16(36), findmyMs: u16(38), sleeps: v.getUint32(40, true),
       pressShort: u16(44), pressLong: u16(46), tempC: u8(14) === 0x80 ? null : v.getInt8(14),
       nonce: new Uint8Array(v.buffer, v.byteOffset + 48, 16).slice(),
       home: v.byteLength >= 66 ? [u8(64), u8(65)] : null });       // 2.1+: home page [normal, elder], 255 = none
@@ -539,12 +553,15 @@ $('connect').onclick = async () => {
   try {
     await cryptoSelfTest();
     setStatus('Choose your tag (Tag-XXXXXX)…');
-    dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [CMD_SERVICE] }], optionalServices: [IMG_SERVICE] });
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [CMD_SERVICE] }], optionalServices: [IMG_SERVICE, KcOta.UUID.SERVICE, 'device_information'] });
     tagName = dev.name || '';
     dev.addEventListener('gattserverdisconnected', () => {
       cmdChar = statusChar = imgChar = null; key = null; buttons(); $('connect').textContent = 'Connect';
       $('login').hidden = true;
-      setStatus('Disconnected. The tag is back to Find My mode; hold its button to draw again.');
+      if (otaState === 'restarting') setStatus(otaDoneText());
+      else if (otaState) setStatus(OTA_LOST, true);
+      else setStatus('Disconnected. The tag is back to Find My mode; hold its button to draw again.');
+      otaState = null;
     });
     const server = await dev.gatt.connect();
     const svc = await server.getPrimaryService(CMD_SERVICE);
@@ -658,6 +675,91 @@ $('elderon').onclick = () => busy('Turning elder mode on…', async () => {
 });
 $('elderoff').onclick = () => busy('Turning elder mode off…', async () => {
   await command(`ELDER(0,${st.elderMask})`); setStatus('Elder mode is off. The contact pages are kept.');
+});
+
+/* ---------- firmware update (docs/ota.js, same protocol as tools/kc_ota.py) ---------- */
+let otaImg = null, otaInfo = null, otaState = null, otaSecs = 0;   // otaState: null | 'sending' | 'lost' | 'restarting'
+const OTA_LOST = 'The connection was lost during the firmware update. Nothing was changed: the tag keeps its old ' +
+  'firmware. Hold its button and try again, with the phone closer.';
+const otaDoneText = () => `Firmware ${otaInfo.version} was sent in ${otaSecs} s and the tag accepted it. It is restarting ` +
+  '(a few seconds), then shows its home page. Press Connect within 1 minute to check the version (Tag info → Name).';
+$('otapick').onclick = () => $('otafile').click();
+$('otafile').onchange = async () => {
+  const f = $('otafile').files[0];
+  if (!f) return;
+  try {
+    const d = new Uint8Array(await f.arrayBuffer());
+    otaInfo = KcOta.parseImage(d); otaImg = d;
+    $('otainfo').textContent = `${f.name}: firmware ${otaInfo.version}, built ${otaInfo.built}, ` +
+      `${(otaInfo.size / 1024).toFixed(1)} KB, screen driver "${otaInfo.compat}".`;
+  } catch (e) { otaImg = otaInfo = null; $('otainfo').textContent = `${f.name}: ${e.message}`; }
+  $('otafile').value = '';
+  buttons();
+};
+async function tagIdentity() {          // Device Information "Firmware Revision" = the build's identity, e.g. U1-O
+  try {
+    const svc = await gatt(() => dev.gatt.getPrimaryService('device_information'));
+    const ch = await gatt(() => svc.getCharacteristic('firmware_revision_string'));
+    return new TextDecoder().decode(await gatt(() => ch.readValue())).replace(/\0+$/, '');
+  } catch (e) { return null; }
+}
+async function otaLink() {
+  const U = KcOta.UUID, svc = await gatt(() => dev.gatt.getPrimaryService(U.SERVICE)), ch = {};
+  for (const k of ['MEM_DEV', 'GPIO_MAP', 'PATCH_LEN', 'PATCH_DATA', 'STATUS', 'PATCH_DATA_SIZE', 'MTU'])
+    ch[U[k]] = await gatt(() => svc.getCharacteristic(U[k]));
+  const queued = [], waiting = [];
+  ch[U.STATUS].addEventListener('characteristicvaluechanged', (e) => {
+    const v = e.target.value.getUint8(0), w = waiting.shift();
+    if (w) w(v); else queued.push(v);
+  });
+  await gatt(() => ch[U.STATUS].startNotifications());
+  return {
+    write: (u, d, resp) => gatt(() => resp ? ch[u].writeValueWithResponse(d) : ch[u].writeValueWithoutResponse(d)),
+    read: async (u) => { const v = await gatt(() => ch[u].readValue()); return new Uint8Array(v.buffer, v.byteOffset, v.byteLength); },
+    status: (secs) => queued.length ? Promise.resolve(queued.shift()) : new Promise((resolve, reject) => {
+      const w = (v) => { clearTimeout(timer); resolve(v); };
+      const timer = setTimeout(() => {
+        const i = waiting.indexOf(w); if (i >= 0) waiting.splice(i, 1);
+        reject(new Error('The tag stopped answering during the update. Nothing was changed; try again.'));
+      }, secs * 1000);
+      waiting.push(w);
+    }),
+  };
+}
+$('otago').onclick = () => busy('Checking the update…', async () => {
+  if (!otaImg) return;
+  try { await gatt(() => dev.gatt.getPrimaryService(KcOta.UUID.SERVICE)); }
+  catch (e) { throw new Error('This tag\'s firmware has no update service (or the page needs a fresh Connect).'); }
+  const ident = await tagIdentity();
+  if (ident !== null && ident !== otaInfo.compat)
+    throw new Error(`This file is for screen driver "${otaInfo.compat}", but the tag uses "${ident}". ` +
+                    'It could leave the screen blank, so it was not sent.');
+  let msg = `Install firmware ${otaInfo.version} (built ${otaInfo.built}) on ${tagName}? It now runs ${st.v5 ? st.fw : 'an older version'}.`;
+  if (st.v5 && otaInfo.versionByte < st.fwByte) msg += '\n\nNote: this is an OLDER version than the one on the tag.';
+  if (st.v5 && otaInfo.versionByte === st.fwByte) msg += '\n\nNote: the tag already runs this version number.';
+  if (ident === null) msg += '\n\nThe tag did not say which screen driver it has, so that could not be checked.';
+  if (!confirm(msg)) { setStatus('Update cancelled.'); return; }
+  let lock = null;
+  try { lock = await navigator.wakeLock?.request('screen'); } catch (e) { /* screen may sleep; keep it awake by hand */ }
+  try {
+    const link = await otaLink(), t0 = Date.now();
+    otaState = 'sending';
+    await KcOta.send(link, otaImg, (n, total) => {
+      progress(n / total);
+      setStatus(`Sending firmware ${otaInfo.version}: ${Math.round(100 * n / total)} %. Keep the phone close and this page open.`);
+    });
+    otaSecs = Math.round((Date.now() - t0) / 1000);
+    setStatus('The tag checked the new firmware and accepted it. Restarting it…');
+    try { await waitIdle(15000); } catch (e) { /* firmware 2.0/2.1 repaint first; restart anyway */ }
+    otaState = 'restarting';
+    await KcOta.reboot(link);
+    setStatus(otaDoneText());
+  } catch (e) {
+    if (otaState !== 'sending') throw e;
+    const lost = !dev.gatt.connected;          // the disconnect handler may already have run
+    otaState = lost ? 'lost' : null;
+    throw lost ? new Error(OTA_LOST) : e;
+  } finally { if (lock) lock.release().catch(() => {}); }
 });
 
 /* ---------- page drawing engine (contact pages, info pages, text tool) ----------

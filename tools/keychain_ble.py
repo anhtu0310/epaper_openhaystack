@@ -8,8 +8,12 @@ The tag must be connectable: within 60 s of power-up, or in drawing mode
   steps: status | upload <slot> <image|test> | show <slot> | next |
          delete <slot> | statusscreen | slide <hours> | elder <0|1> <mask> |
          home <0 normal|1 elder> <slot 0-15, or none> |
-         setpw <new password, or - to remove> | raw <command>
+         setpw <new password, or - to remove> | raw <command> |
+         ota <file.img> [force]   (firmware update; must be the last step)
   A connection ends the tag's connectable window: run every step in one call.
+  "ota" sends a file made by `make -C firmware/gcc ota` (see tools/kc_ota.py),
+  restarts the tag, then reconnects in its 60 s start-up window to check the
+  version it now runs. "force" skips the compatibility-identity check.
   With --password the tool logs in (AUTH) before the first step; the
   password can also come from the KC_PASSWORD environment variable.
 
@@ -31,8 +35,11 @@ import hashlib
 import hmac
 import os
 import sys
+import time
 
 from bleak import BleakClient, BleakScanner
+
+import kc_ota
 
 CMD_SERVICE = "677fb260-1fc0-42c5-ab6e-e64e0c591714"
 CMD_CHAR = "c0339b97-4239-4aea-a775-988f9c4d2548"
@@ -166,6 +173,70 @@ async def login(c, password):
     return key
 
 
+class BleakLink:
+    """kc_ota's link over a bleak connection."""
+
+    def __init__(self, c):
+        self.c, self.q = c, asyncio.Queue()
+
+    async def start(self):
+        await self.c.start_notify(kc_ota.STATUS, lambda _s, d: self.q.put_nowait(d[0]))
+
+    async def write(self, uuid, data, response):
+        await self.c.write_gatt_char(uuid, data, response=response)
+
+    async def read(self, uuid):
+        return bytes(await self.c.read_gatt_char(uuid))
+
+    async def status(self, timeout):
+        try:
+            return await asyncio.wait_for(self.q.get(), timeout)
+        except asyncio.TimeoutError:
+            raise kc_ota.OtaError(f"no answer from the tag for {timeout} s") from None
+
+
+async def ota_step(c, args):
+    """Send a firmware image and restart the tag. Returns the image's info."""
+    if not args:
+        sys.exit("ota needs a file: ota firmware/gcc/build/keychain-x.y.img")
+    with open(args[0], "rb") as f:
+        img = f.read()
+    try:
+        info = kc_ota.parse_image(img)
+    except kc_ota.OtaError as e:
+        sys.exit(f"ota: {args[0]}: {e}")
+    st = await read_status(c)
+    print(f"  file: kc {info['version']} built {info['built']}, {info['size']} bytes, "
+          f"identity '{info['compat']}'; the tag runs {st.get('fw', 'older firmware')}")
+    if not st.get("logged_in", True):
+        sys.exit("ota: not logged in (give --password)")
+    if c.services.get_service(kc_ota.SUOTA_SERVICE) is None:
+        sys.exit("ota: this tag's firmware has no update service")
+    try:
+        rev = bytes(await c.read_gatt_char(kc_ota.FW_REVISION)).rstrip(b"\0").decode()
+    except Exception as e:                      # noqa: BLE001 - reported below
+        rev = f"unreadable ({e})"
+    if rev != info["compat"]:
+        if "force" not in args[1:]:
+            sys.exit(f"ota: the tag's identity is '{rev}', the file's is '{info['compat']}': "
+                     "it may not drive this screen. Add 'force' to send it anyway.")
+        print(f"  identity mismatch ('{rev}' vs '{info['compat']}'), sending anyway (force)")
+    link = BleakLink(c)
+    await link.start()
+    t0 = time.monotonic()
+
+    def progress(n, total):
+        print(f"\r  {n * 100 // total:3d} %  {n} / {total} bytes", end="", flush=True)
+
+    await kc_ota.send(link, img, progress=progress, log=print)
+    print(f"\n  sent in {time.monotonic() - t0:.1f} s; the tag checked it and marked it valid")
+    # Firmware 2.0/2.1 repaint when the session ends: let that finish first.
+    await wait_result(c, timeout=15)
+    print("  restarting the tag ...")
+    await kc_ota.reboot(link)
+    return info
+
+
 async def step(c, words, ctx):
     """One step over an open connection. Returns the status after it."""
     cmd, args = words[0], words[1:]
@@ -225,14 +296,31 @@ async def main():
                          '"upload 4 photo.jpg" "show 3" "next" "delete 3" "raw PAGE_SHOW(1)"')
     a = ap.parse_args()
 
+    words = [st.split() for st in a.steps]
+    if any(w[0] == "ota" for w in words[:-1]):
+        sys.exit("ota must be the last step (the tag restarts after it)")
     dev = await find(a.name)
+    new = None
     async with BleakClient(dev) as c:       # all steps on one connection
         ctx = {"key": await login(c, a.password)}
-        for st in a.steps:
+        for st, w in zip(a.steps, words):
             print(f"> {st}")
-            out = await step(c, st.split(), ctx)
+            if w[0] == "ota":
+                new = await ota_step(c, w[1:])
+                break
+            out = await step(c, w, ctx)
             out.pop("_nonce", None)
             print("  ", out)
+    if new:
+        await asyncio.sleep(6)
+        print("checking the version after the restart ...")
+        async with BleakClient(await find(dev.address)) as c:
+            st = await read_status(c)
+        if st.get("fw") == new["version"]:
+            print(f"OK: the tag now runs firmware {st['fw']}")
+        else:
+            sys.exit(f"the tag runs {st.get('fw')}, not {new['version']}: the new slot failed its "
+                     "start-up check and the tag fell back to the old firmware")
 
 
 if __name__ == "__main__":

@@ -57,7 +57,8 @@ On the tag, hold the button until it shows DRAWING MODE, then press Connect.
 | `tools/sflash` | back up / write the tag's SPI flash through a CMSIS-DAP (DAPLink) probe + OpenOCD |
 | `tools/openocd/da14585.cfg` | OpenOCD target config, RAM load (`ram_load_run`) |
 | `tools/findmy` | Find My key generator and host tests |
-| `tools/keychain_ble.py` | PC Bluetooth tool: upload pictures, manage pages, password, settings |
+| `tools/keychain_ble.py` | PC Bluetooth tool: upload pictures, manage pages, password, settings, firmware update (`ota`) |
+| `tools/kc_ota.py`, `docs/ota.js` | firmware update over Bluetooth (Renesas SUOTA sender), PC and phone page |
 | `tools/make_qr.py` | regenerates the drawing-mode QR code (`kc_qr.h`) for another web address |
 | `tools/beacon_log.py` | log every beacon heard: time, device, mode, RSSI, interval (CSV in `logs/`); watches the keychain key blob and any `keys/<name>/<name>.advkey` (public advertisement key, e.g. an ESP32 OpenHaystack node) |
 | `docs/index.html` | the phone page (`docs/qrcode.js`: qrcode-generator, MIT, Kazuhiko Arase) |
@@ -84,6 +85,16 @@ Options go in `DEFS` (default `-DEPD_SUOTA=1 -DEPD_INIT_FROM_OTP=1`), e.g.
    `keys/<name>/<name>_flash.bin` at `0x041000` with `sflash.py write`.
 3. `make -C firmware/gcc bank DUMP=$PWD/backups/mytag.bin` and write
    `firmware/gcc/build/bank2.bin` at `0x14000`. The other firmware slot stays as a fallback.
+
+## Update over Bluetooth (no probe)
+
+1. `make -C firmware/gcc ota` makes `firmware/gcc/build/keychain-<version>.img`.
+2. Put the tag in drawing mode (hold the button), then either
+   - PC: `tools/.venv/bin/python tools/keychain_ble.py --name Tag-XXXXXX --password <pw> "ota firmware/gcc/build/keychain-<version>.img"`, or
+   - phone page: Settings → Firmware update → choose the `.img` file → Update the tag.
+3. The new firmware goes into the slot that is not running and is only switched on
+   after it has fully arrived and checked out; a broken transfer leaves the old one
+   running. The tag restarts by itself and keeps pages, password and settings.
 
 Details, addresses and test results are in `notes/TECHNICAL-NOTES.md`.
 

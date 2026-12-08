@@ -1286,3 +1286,122 @@ tools/.venv/bin/python tools/keychain_ble.py --name Tag-XXXXXX "setpw <new>"    
   ~1-1.4 µA (bursts 2.8 µA now) but make the tag a little less likely to be
   heard by passing iPhones.
 
+
+## 19. Firmware update over Bluetooth (OTA, SUOTA) (2026-12-08)
+
+The receiver was already in every build (`-DEPD_SUOTA=1` → `CFG_PRF_SUOTAR`,
+service 0xFEF5, Renesas SDK 6.0.24 `app_suotar.c`); the ESL-213 sender
+(`hema-local/tools/suota.py`) was never published. Added the senders and a
+few receiver changes (firmware **2.2**). Not yet run against the real tag.
+
+### Files
+| File | What |
+|---|---|
+| `firmware/gcc/make_ota.py`, `make ota` | `build/keychain-<x.y>.img` = `mksuota.build_header(payload, 1)` + payload (same header as `make bank`; id is assigned by the receiver) |
+| `tools/kc_ota.py` | image checks, block plan, `send()` / `reboot()` over an abstract link |
+| `tools/keychain_ble.py` | step `ota <file.img> [force]` (last step); reconnects after the restart and checks the version |
+| `docs/ota.js` | browser twin of kc_ota.py (`window.KcOta`) |
+| `docs/index.html` | Settings → Firmware update; `optionalServices` += 0xfef5, `device_information` |
+| `tools/findmy/test_ota.py`, `ota_trace.js` | 16 tests: pretend SDK receiver + bootloader, JS vs Python byte-for-byte |
+
+### Protocol (as `app_suotar.c` / `app_suotar_task.c` implement it)
+1. Notifications on STATUS `5f78df94-…`.
+2. MEM_DEV `8082caa8-…` ← u32 `0x13000000` (SPI-flash image, bank field 0 =
+   the receiver picks) → STATUS 0x10. Our `on_suotar_status_change(START)`
+   hangs up here if not AUTHed (password set and no AUTH).
+3. GPIO_MAP `724249f0-…` ← u32 `0x05060300` = MISO P0_5, MOSI P0_6, CS P0_3,
+   CLK P0_0 (nibbles port<<4|pin; same as the SDK default `SUOTAR_FLASH_GPIO_MAP`).
+4. PATCH_LEN `9d84b9a3-…` ← u16 block size; PATCH_DATA `457871e8-…` ← the
+   block in writes without response; STATUS 0x02 per block. Chunk =
+   min(MTU−3 (MTU char `b7de1eea-…`), 244 (PATCH_DATA_SIZE char `42c3dfdd-…`));
+   block = largest multiple of the chunk ≤ 512 (`SUOTA_OVERALL_PD_SIZE`):
+   MTU 23 → 20 × 25 = 500, MTU ≥ 247 → 244 × 2 = 488. PATCH_LEN is rewritten
+   before a shorter last block.
+5. Data = the .img + 1 byte, the XOR of all its bytes (the receiver XORs every
+   byte received; must be 0 at the end). It writes only `code_size + 64`
+   bytes (`suota_image_len`).
+6. MEM_DEV ← `0xFE000000` → XOR check, `validflag` (header +2) ← 0xAA,
+   `suota_secure_lock` = true, STATUS 0x02, `app_suotar_stop()` → our END.
+7. MEM_DEV ← `0xFD000000` → `suotar_conditional_reboot()`: disconnect →
+   `user_on_disconnect` → `platform_reset(RESET_AFTER_SUOTA_UPDATE)` = REMAP 0
+   + SW_RESET, the ROM → OTP bootloader path proven in §15.
+On an error STATUS the senders write `0xFF000000` (service exit).
+
+### Which slot, which id
+`app_read_image_headers()`: an invalid slot is replaced first, else the older
+by `app_find_old_img(id1, id2)`; new id = other slot's id + 1 (0xFF → 0). With
+tag 1 as installed (slot 1 @0x2000 HMCLOCK id 1, slot 2 @0x14000 kc 2.1 id 2):
+first update → slot 1 id 3, `bootloader_picks(3, 2)` = 1; the next → slot 2
+id 4, and so on (test `test_updates_alternate`: (1,3) (2,4) (1,5) (2,6)).
+The receiver erases the target's first sector before writing the header with
+`validflag` 0xFF, so **the first attempt, even a failed one, removes HMCLOCK**
+from slot 1; kc 2.1 in slot 2 stays the fallback.
+Size limit: `code_size ≤ 0x14000 − 0x2000 − 64 = 73 664` (2.2 is 57 712).
+Refusals: same version string *and* timestamp (= crc) as the target slot →
+0x15; after a completed image → 0x19 until restart (`SUOTAR_SECURE_LOCK_FEATURE`).
+`CFG_DEVELOPMENT_DEBUG` makes `SUOTAR_ALLOW_BANK_SELECTION` 1; we always send
+bank 0, so the receiver's own choice applies.
+Known limit (SDK design): the receiver assumes the newest-id valid slot is the
+one running. If a newer slot ever passed `validflag` but failed the
+bootloader's CRC, the next update would overwrite the running slot.
+
+### Firmware 2.2 (receiver side)
+- `kc_suotar_version_check()` (`app_suotar_cb.on_suotar_version_check`):
+  version[16] of the incoming header must equal this build's
+  `HEMA_COMPAT_STR` ("U1-O"), zero-padded; else 0x09 before anything is erased.
+  Not anti-rollback: older versions with the same identity are accepted.
+  LTO inlines it into `suotar_patch_data_ind_handler` (`own.4` = "U1-O" at
+  0x07fcc0f6, referenced at 0x07fc4220 next to the `movs r0,#9` path).
+- After a completed image (`suota_secure_lock` at END): no closing repaint
+  (2.1 starts one, which the restart cuts off), `reboot_requested` = 1, and a
+  5 s timer disconnects (→ restart) if the sender never sends REBOOT.
+- Disconnect path: `epd_suota_end(!reboot_requested)`.
+- `KC_FW_VERSION` "kc 2.2", status byte 35 = 0x22.
+- Build: text 56 408, data 1 304, bss 22 628; .bin 57 712 B;
+  `keychain-2.2.img` 57 776 B, crc 0x518d5dcd.
+
+### Senders
+- Both check the file before connecting anything: `70 51` header, size =
+  file, ≤ 73 664, zlib CRC-32, encryption byte 0, a `kc x.y Mmm dd yyyy`
+  string inside. They read the tag's identity from Device Information
+  Firmware Revision (0x2A26, `APP_DIS_FIRM_REV_STR` = `HEMA_COMPAT_STR`) and
+  refuse a mismatch (PC: `force` overrides; the page: no override).
+- 2.0/2.1 repaint after END, so both wait for `refreshing == 0` (≤ 15 s) on
+  the keychain status before REBOOT.
+- Page: one GATT queue (`gatt()`), STATUS notifications go to a waiter or a
+  queue; Screen Wake Lock while sending; a lost link → "nothing was changed".
+
+### Tests (no tag)
+- `python3 -I tools/findmy/test_ota.py`: 16 pass. The pretend tag follows the
+  SDK receiver over a NOR flash model (erase → 0xFF, program → AND, delayed
+  sector erase); the bootloader model checks the valid flag + CRC-32 and
+  `bootloader_picks`. Cases: MTU 23 and 251, alternating slots, id wrap
+  (0xFE/0xFF → 0), same image (0x15), wrong identity with the 2.2 check
+  (0x09, flash untouched), link lost at 4 points then retry, one flipped
+  byte (0x04, slot not valid), lock (0x19), wrong pins (0x06), the real
+  2.2 build, UUIDs against `suotar.c`, and the JS sender's exact write
+  sequence = the Python one (MTU 23/100/251) plus its file rejections.
+- Planted bugs, all caught: no XOR byte, 1024-byte blocks, PATCH_LEN not
+  rewritten, chunk = MTU (no −3), swapped pins (Python and JS), JS XOR byte 0,
+  JS CRC check removed, JS encryption check removed.
+- PC tool `ota` step run against the pretend tag through a fake bleak client:
+  MTU 247 → 119 blocks of 488 B (57 777 B); identity mismatch refused.
+- Page in headless Firefox 
+  (`firefox --headless -profile <user.js: browser.dom.window.dump.enabled,
+  dom.allow_scripts_to_close_windows>`) with a fake `navigator.bluetooth`
+  tag: success (all 57 777 bytes, map 0x05060300, commands 0x13/0xFE/0xFD,
+  "accepted… restarting"), identity U1-W10 (nothing sent), link lost
+  ("Nothing was changed"), truncated file (refused, button disabled).
+- All other host tests still pass (keychain 25, kc_auth 5, findmy, webfont,
+  firmware unit tests).
+
+### On the tag (2026-12-08 16:52, through 2.1's receiver)
+`keychain_ble.py "status" "ota firmware/gcc/build/keychain-2.2.img"` (Linux,
+BlueZ, QCA61x4 adapter; tag in drawing mode, elder mode on, no password):
+status fw 2.1 → MTU char 251 → 244 B writes, 119 blocks of 488 B, 57 777 B
+sent in **9.8 s**, IMG_END 0x02, REBOOT; reconnect in the start-up window:
+status byte 35 = 0x22 ("OK: the tag now runs firmware 2.2"). Expected layout
+(not read back, no probe attached): slot 1 = 2.2 id 3 (running), slot 2 =
+2.1 id 2 (fallback), HMCLOCK erased.
+Still to try: a second update (goes to slot 2, through 2.2's receiver and its
+identity check), and the page's update button on a phone.

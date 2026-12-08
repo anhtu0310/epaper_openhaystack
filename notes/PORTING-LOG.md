@@ -1230,6 +1230,107 @@ two levels.
 
 ---
 
+## Session 3 - 2026-12-08: firmware update over Bluetooth (OTA)
+
+You asked for an OTA ("over the air") function: put new firmware on the tag
+by Bluetooth, without opening it and attaching the debug probe.
+
+### What was already there
+- The tag's firmware **already contains the receiving half**: Renesas'
+  SUOTA service, inherited from ESL-213. It has been in every build so far
+  (2.0 and 2.1 included) but was **never used**: there was no program that
+  could *send* an update. Since session 2 it also refuses to start unless
+  you are logged in with the owner password.
+- How it works: the tag has two firmware slots (see the flash map below). An
+  update is always written into the slot that is *not* running, and only
+  marked "good" after the last byte has arrived and its checksum matches.
+  The start-up program then picks the newer good slot. If the transfer stops
+  half-way (out of range, flat battery, page closed), the half-written slot
+  is never marked good, and the tag keeps starting the old firmware.
+- On this tag, the first update goes into slot 1 (where the old HMCLOCK
+  backup firmware is), and the firmware now in slot 2 (2.1) becomes the
+  fallback. The next update goes back into slot 2, and so on.
+
+### Plan for this session
+1. A build step that makes the update file (`.img`).
+2. A sender on the PC (`tools/keychain_ble.py ... "ota <file>"`).
+3. A sender on the website ("Firmware update" under Settings).
+4. Firmware 2.2: small safety changes to the receiving side.
+5. Tests on the PC with a pretend tag that follows the Renesas code, then a
+   real update on the tag (needs you: button hold, or the probe).
+
+### What was built
+- **Update file:** `make -C firmware/gcc ota` makes
+  `firmware/gcc/build/keychain-2.2.img` (57,776 bytes). It is the firmware
+  with a 64-byte label in front (size, checksum, and which screen driver it
+  is for, "U1-O").
+- **From the PC:** `tools/keychain_ble.py ... "ota keychain-2.2.img"`. It
+  checks the file, checks the tag uses the same screen driver, sends the
+  file with a progress line, restarts the tag, then reconnects in the tag's
+  first minute after the restart and tells you which version it now runs.
+- **From the phone page:** Settings → *Firmware update* → *Choose update
+  file* → *Update the tag*. It shows the file's version, asks before
+  sending, keeps the phone screen on while sending, and says clearly if the
+  connection was lost ("nothing was changed").
+- **Firmware 2.2** (the tag side):
+  - It refuses a file made for a different screen driver. Before, only the
+    sender checked that. A wrong driver could leave the screen blank.
+  - After a good update it no longer starts a screen refresh that the restart
+    would cut off half-way.
+  - It restarts by itself 5 s after a good update, even if the phone page was
+    closed before sending the "restart" command.
+
+### How it was checked (no tag needed)
+- A **pretend tag** on the PC copies the Renesas receiving code step by step,
+  including how its flash chip erases and writes, plus a copy of the tag's
+  start-up program that picks a slot. **16 tests pass**. They cover: slow and
+  fast Bluetooth links; updates going to slot 1, then 2, then 1…; sending the
+  same file twice (refused); a wrong screen driver (refused before anything is
+  erased); the link dropped at four different moments (old firmware still
+  starts, and a retry works); one damaged byte (refused, the new slot is
+  never switched on); wrong flash pins (fails safely).
+- The **website's sender and the PC's sender send exactly the same bytes in
+  the same order** (checked byte by byte).
+- **Planted-bug check:** 11 deliberate mistakes put into the two senders were
+  all caught by the tests. The first run missed one (the website not checking
+  the file's checksum), so a test for that was added.
+- The **phone page was run in a real browser engine** (Firefox, without a
+  screen) against a pretend Bluetooth tag: a good update, a wrong-driver file,
+  a lost connection, and a damaged file all showed the right message.
+- The new firmware 2.2 **builds** (57,712 bytes; a slot holds 73,664), and all
+  older tests still pass.
+
+### What this means
+- After **one** update to 2.2 (done over the air too, no probe needed), every
+  later firmware change can go over Bluetooth from your phone or PC.
+- The **very first** update is received by the firmware already on the tag
+  (2.1). Its receiving part has never been used on a real tag before, so the
+  first real try is the real test. If it fails half-way, the tag simply keeps
+  running 2.1.
+- One thing is lost with the first try, even a failed one: the old **HMCLOCK
+  backup firmware in slot 1** is erased to make room. From then on, the
+  fallback is our own previous version, which is more useful anyway.
+- Like the drawing functions, an update needs the **owner password** when one
+  is set.
+
+### The real update (2026-12-08, 16:52)
+You put the tag in drawing mode and the PC sent firmware 2.2 over
+Bluetooth: **57,777 bytes in 9.8 seconds** (244 bytes per packet). The tag
+checked it, marked it good and restarted. The PC found it again after the
+restart and read **firmware 2.2**. No probe was used. Your pages, elder
+mode and settings were untouched (the tag was in elder mode with no
+password at the time).
+
+So the tag now runs 2.2 from slot 1, with 2.1 kept in slot 2 as the
+fallback, and HMCLOCK is gone. From now on, firmware updates can go over
+Bluetooth.
+
+### Still to try
+- A second update: it would go into slot 2 and use 2.2's own receiving
+  side (the identity check). Not urgent.
+- The phone page's update button on a real phone (the same protocol worked
+  from the PC; the page was only tried in a test browser).
+
 ## Fixes and mistakes during parts 13-17 (all corrected)
 
 1. **Edit did not apply:** my first scripted change to the start-up code
@@ -1276,7 +1377,7 @@ two levels.
 
 ---
 
-## Where things stand (handover for the next session) - updated 2026-12-06
+## Where things stand (handover for the next session) - updated 2026-12-08
 
 **Project on GitHub:** https://github.com/anhtu0310/epaper_openhaystack
 (public, branch `main`). Phone page: https://anhtu0310.github.io/epaper_openhaystack/
@@ -1325,7 +1426,12 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
 4. Battery: measure, then tune `FINDMY_ADV_MS`.
 5. Rotating keys.
 
-**How to resume:** commands in `notes/TECHNICAL-NOTES.md` sections 17 and 18.
+**Session 3 (2026-12-08): firmware update over Bluetooth** built and tested on
+the PC (see "Session 3" above) and **used on the tag**: firmware 2.2 was
+installed over Bluetooth in 9.8 s. Slot 1 = 2.2 (running), slot 2 = 2.1
+(fallback); HMCLOCK is gone. Not yet tried: an update from the phone page.
+
+**How to resume:** commands in `notes/TECHNICAL-NOTES.md` sections 17, 18 and 19.
 
 ---
 
@@ -1378,6 +1484,8 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
 | 2026-12-06 | Second power recording (elder mode, Find My beacon every 2 s): sleep 7.5 µA + bursts 2.8 µA = ~10.3 µA, about 2.4 years on a CR2032 without refreshes. The meter export had gaps; `tools/power_analyze.py` now handles them. Refresh energy still unmeasured (meter overloads). |
 | 2026-12-06 | Firmware 2.1 (home page per mode, no slideshow in elder mode) tested and installed after a full backup; website: home-page button, slots 11-16 kept for contact pages, info pages no longer deleted. Sleep current checked pin by pin: nothing to fix in firmware. |
 | 2026-12-06 | Firmware 2.1, website home button and contact-slot rules, power notes and `tools/power_analyze.py` pushed (`f8dfde6`). You said the current consumption is not a big concern for now: sleep-current work saved for later (open items in the technical notes, "Sleep current: what was checked"). |
+| 2026-12-08 | Session 3: you asked for firmware update over Bluetooth (OTA). Found the receiving part already in the tag's firmware (Renesas SUOTA) but never used. Built the senders (PC tool step `ota`, phone page "Firmware update"), the update file (`make ota`), and firmware 2.2 (refuses files for another screen driver, restarts by itself after an update). 16 new tests with a pretend tag pass; 11 planted bugs caught; phone page checked in headless Firefox. Not yet tried on the real tag; nothing committed. |
+| 2026-12-08 | **First real update over Bluetooth:** with the tag in drawing mode, the PC sent firmware 2.2 (57,777 bytes) in 9.8 s; the tag accepted it, restarted, and reported 2.2. Slot 1 now holds 2.2, slot 2 keeps 2.1 as the fallback. Work committed. |
 
 ---
 
@@ -1493,4 +1601,10 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
 - **µC (microcoulomb):** an amount of charge; 1 µA flowing for 1 second is 1 µC.
 - **Connectable vs beacon advertising (power):** the connectable signal is sent more often (every 0.69 s) and listens for a reply after each packet; the Find My beacon is sent every 2 s and only transmits, so it costs less.
 - **Home page:** the page the tag shows first, and goes back to, in its current mode (normal or elder).
+- **OTA (over the air):** updating a device's firmware by radio (here Bluetooth) instead of by cable or probe.
+- **Update file (`.img`):** the firmware with a 64-byte label in front: its size, a checksum, and which screen driver it is built for.
+- **Compatibility identity ("U1-O"):** a short code saying how a firmware drives the screen ("O" = with the screen's own built-in waveform). A tag only accepts an update with the same code, so a wrong file cannot leave its screen blank.
+- **XOR checksum:** a simple check value: all bytes combined with "exclusive or". The sender adds one byte so that the total comes out as 0; any changed byte makes it non-zero.
+- **Notification:** a short message the tag sends to the phone by itself, here "block received OK" after each piece of the update.
+- **MTU:** the largest Bluetooth packet the two sides agreed on. Bigger packets make the update faster (244 bytes per write instead of 20).
 - **Floating input:** a chip pin that nothing holds high or low; it can drift and waste current while the chip sleeps.
