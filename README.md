@@ -59,6 +59,7 @@ On the tag, hold the button until it shows DRAWING MODE, then press Connect.
 | `tools/findmy` | Find My key generator and host tests |
 | `tools/keychain_ble.py` | PC Bluetooth tool: upload pictures, manage pages, password, settings, firmware update (`ota`) |
 | `tools/kc_ota.py`, `docs/ota.js` | firmware update over Bluetooth (Renesas SUOTA sender), PC and phone page |
+| `tools/web_ota_test.py` | tests the phone page's update button against the real tag from a PC (headless Chromium) |
 | `tools/make_qr.py` | regenerates the drawing-mode QR code (`kc_qr.h`) for another web address |
 | `tools/beacon_log.py` | log every beacon heard: time, device, mode, RSSI, interval (CSV in `logs/`); watches the keychain key blob and any `keys/<name>/<name>.advkey` (public advertisement key, e.g. an ESP32 OpenHaystack node) |
 | `docs/index.html` | the phone page (`docs/qrcode.js`: qrcode-generator, MIT, Kazuhiko Arase) |

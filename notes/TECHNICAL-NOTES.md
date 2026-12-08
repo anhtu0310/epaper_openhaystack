@@ -1415,5 +1415,5 @@ libraries): `DeviceAccess.enable` → click Connect with `userGesture` →
 from the PC 5 s later: fw 0x22, sleeps 32, presses 0/0, drawing mode off,
 elder home page shown, pages and elder mask unchanged. Expected slots
 (not read back): slot 2 = 2.2 id 4 (running), slot 1 = 2.2 id 3. The
-identity check (U1-O = U1-O) passed. Driver script kept outside the repo
-(scratchpad `cdp_ota.py`).
+identity check (U1-O = U1-O) passed. Driver: `tools/web_ota_test.py`
+(`check` / `ota <file.img>` / `--url`).
