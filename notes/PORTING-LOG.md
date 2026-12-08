@@ -1325,11 +1325,24 @@ So the tag now runs 2.2 from slot 1, with 2.1 kept in slot 2 as the
 fallback, and HMCLOCK is gone. From now on, firmware updates can go over
 Bluetooth.
 
-### Still to try
-- A second update: it would go into slot 2 and use 2.2's own receiving
-  side (the identity check). Not urgent.
-- The phone page's update button on a real phone (the same protocol worked
-  from the PC; the page was only tried in a test browser).
+### The website's update button, on the real tag (17:33)
+At your request Chromium was installed on this PC (`apt install chromium`).
+It can use Web Bluetooth here, even without a screen ("headless"). A small
+script drove the **live GitHub Pages site**: it pressed Connect, picked
+Tag-… in Chrome's device list, chose `keychain-2.2.img` and pressed *Update
+the tag*, the same way a person would.
+- The page showed the file correctly and asked "the tag already runs this
+  version number"; the script answered OK.
+- It sent the firmware in **10 s** and said "the tag accepted it. It is
+  restarting".
+- Read from the PC right after: the tag had restarted (its counters were
+  back near zero), runs **2.2**, and shows its elder home page; all 6 pages
+  and the elder setting were still there.
+
+This second update went into **slot 2**, through 2.2's own receiving side
+with its new screen-driver check, so both slots now hold 2.2 and both
+untried parts have now been used once. Not tried: the page on an actual
+phone (same page, same Bluetooth protocol, only the browser differs).
 
 ## Fixes and mistakes during parts 13-17 (all corrected)
 
@@ -1429,7 +1442,8 @@ drawing-mode QR screen (needs a button hold), the website from a phone.
 **Session 3 (2026-12-08): firmware update over Bluetooth** built and tested on
 the PC (see "Session 3" above) and **used on the tag**: firmware 2.2 was
 installed over Bluetooth in 9.8 s. Slot 1 = 2.2 (running), slot 2 = 2.1
-(fallback); HMCLOCK is gone. Not yet tried: an update from the phone page.
+(fallback); HMCLOCK is gone. A second update from the live website (driven in
+headless Chromium on this PC) put 2.2 into slot 2 as well, in 10 s.
 
 **How to resume:** commands in `notes/TECHNICAL-NOTES.md` sections 17, 18 and 19.
 
@@ -1486,6 +1500,8 @@ installed over Bluetooth in 9.8 s. Slot 1 = 2.2 (running), slot 2 = 2.1
 | 2026-12-06 | Firmware 2.1, website home button and contact-slot rules, power notes and `tools/power_analyze.py` pushed (`f8dfde6`). You said the current consumption is not a big concern for now: sleep-current work saved for later (open items in the technical notes, "Sleep current: what was checked"). |
 | 2026-12-08 | Session 3: you asked for firmware update over Bluetooth (OTA). Found the receiving part already in the tag's firmware (Renesas SUOTA) but never used. Built the senders (PC tool step `ota`, phone page "Firmware update"), the update file (`make ota`), and firmware 2.2 (refuses files for another screen driver, restarts by itself after an update). 16 new tests with a pretend tag pass; 11 planted bugs caught; phone page checked in headless Firefox. Not yet tried on the real tag; nothing committed. |
 | 2026-12-08 | **First real update over Bluetooth:** with the tag in drawing mode, the PC sent firmware 2.2 (57,777 bytes) in 9.8 s; the tag accepted it, restarted, and reported 2.2. Slot 1 now holds 2.2, slot 2 keeps 2.1 as the fallback. Work committed. |
+| 2026-12-08 | Pushed (`980f8ef`); GitHub Pages served the new page about 35 s later (live `index.html` and `ota.js` checked identical to the commit). This PC has no browser with Web Bluetooth, so the phone-page update test needs your phone; the update file `keychain-2.2.img` was sent to you for it. |
+| 2026-12-08 | Chromium installed (by you). Headless Chromium on this PC drove the live website's "Update the tag" against the real tag: 2.2 sent in 10 s, accepted, tag restarted and reports 2.2 with pages and elder mode intact. This was the second update, into slot 2, through 2.2's own receiver. |
 
 ---
 

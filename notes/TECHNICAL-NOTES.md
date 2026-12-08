@@ -1403,5 +1403,17 @@ sent in **9.8 s**, IMG_END 0x02, REBOOT; reconnect in the start-up window:
 status byte 35 = 0x22 ("OK: the tag now runs firmware 2.2"). Expected layout
 (not read back, no probe attached): slot 1 = 2.2 id 3 (running), slot 2 =
 2.1 id 2 (fallback), HMCLOCK erased.
-Still to try: a second update (goes to slot 2, through 2.2's receiver and its
-identity check), and the page's update button on a phone.
+
+### Website update on the tag (2026-12-08 17:33, through 2.2's receiver)
+Chromium 156 (Debian) headless, `--enable-experimental-web-platform-features`,
+driven over `--remote-debugging-pipe` (DevTools protocol, no extra
+libraries): `DeviceAccess.enable` → click Connect with `userGesture` →
+`DeviceAccess.deviceRequestPrompted` lists `Tag-…` → `selectPrompt`;
+`DOM.setFileInputFiles` on `#otafile`; click `#otago`;
+`Page.handleJavaScriptDialog` accepts the confirm. Live Pages site
+(`980f8ef`). Result: "sent in 10 s and the tag accepted it"; status read
+from the PC 5 s later: fw 0x22, sleeps 32, presses 0/0, drawing mode off,
+elder home page shown, pages and elder mask unchanged. Expected slots
+(not read back): slot 2 = 2.2 id 4 (running), slot 1 = 2.2 id 3. The
+identity check (U1-O = U1-O) passed. Driver script kept outside the repo
+(scratchpad `cdp_ota.py`).
